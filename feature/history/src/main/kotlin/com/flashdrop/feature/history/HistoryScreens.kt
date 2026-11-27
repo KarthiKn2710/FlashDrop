@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,7 +40,10 @@ import com.flashdrop.core.designsystem.rememberHaptics
 import com.flashdrop.core.designsystem.FdColors
 import com.flashdrop.core.designsystem.FdScaffold
 import com.flashdrop.core.designsystem.FileProgressRow
+import com.flashdrop.core.designsystem.rememberFileActions
+import com.flashdrop.core.designsystem.PrimaryButton
 import com.flashdrop.core.designsystem.SecondaryButton
+import com.flashdrop.domain.repository.TransferController
 import com.flashdrop.core.designsystem.SectionLabel
 import com.flashdrop.core.designsystem.StatRow
 import com.flashdrop.core.designsystem.StatusPill
@@ -127,11 +131,21 @@ fun HistoryScreen(onBack: () -> Unit, onOpen: (String) -> Unit, viewModel: Histo
 class HistoryDetailViewModel @Inject constructor(
     savedState: SavedStateHandle,
     private val history: HistoryRepository,
+    private val controller: TransferController,
 ) : ViewModel() {
     private val sessionId: String = savedState["sessionId"] ?: ""
 
     val detail: StateFlow<TransferRecordDetail?> =
         history.detail(sessionId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** True while this record is the transfer currently on screen (it is then handled there). */
+    val isLive: StateFlow<Boolean> = controller.session.map { it?.sessionId == sessionId && !it.status.isTerminal }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun resume(onStarted: () -> Unit) {
+        controller.resumeSend(sessionId)
+        onStarted()
+    }
 
     fun delete(onDeleted: () -> Unit) {
         viewModelScope.launch {
@@ -147,14 +161,23 @@ class HistoryDetailViewModel @Inject constructor(
 }
 
 @Composable
-fun HistoryDetailScreen(onBack: () -> Unit, onSendAgain: () -> Unit, viewModel: HistoryDetailViewModel = hiltViewModel()) {
+fun HistoryDetailScreen(
+    onBack: () -> Unit,
+    onSendAgain: () -> Unit,
+    onResume: () -> Unit,
+    viewModel: HistoryDetailViewModel = hiltViewModel(),
+) {
     val detail by viewModel.detail.collectAsStateWithLifecycle()
+    val isLive by viewModel.isLive.collectAsStateWithLifecycle()
     val record = detail?.record
+    // An outgoing transfer cut off by a lost connection or a closed app picks up where it stopped.
+    val resumable = record != null && !isLive && record.direction == TransferDirection.SEND &&
+        record.status == TransferStatus.Interrupted
     FdScaffold(
         title = "Transfer details",
         onBack = onBack,
         actions = {
-            if (record != null && record.status.isTerminal) {
+            if (record != null && (record.status.isTerminal || resumable)) {
                 val haptics = rememberHaptics()
                 IconButton(onClick = {
                     haptics.perform(Haptic.Reject)
@@ -203,9 +226,18 @@ fun HistoryDetailScreen(onBack: () -> Unit, onSendAgain: () -> Unit, viewModel: 
                     }
                 }
                 item { SectionLabel("Files", Modifier.padding(top = 4.dp)) }
-                items(detail?.files.orEmpty().filter { !it.isDirectory }, key = { it.fileId }) { file -> FileProgressRow(file) }
+                items(detail?.files.orEmpty().filter { !it.isDirectory }, key = { it.fileId }) { file -> FileProgressRow(file, actions = rememberFileActions()) }
             }
-            if (record.direction == TransferDirection.SEND && record.status != TransferStatus.Completed && record.status.isTerminal) {
+            if (resumable) {
+                PrimaryButton(
+                    "Resume",
+                    { viewModel.resume(onResume) },
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp),
+                    icon = Icons.Rounded.PlayArrow,
+                    haptic = Haptic.Confirm,
+                )
+            }
+            if (record.direction == TransferDirection.SEND && record.status != TransferStatus.Completed && (record.status.isTerminal || resumable)) {
                 SecondaryButton(
                     "Send again",
                     { viewModel.sendAgain(onSendAgain) },

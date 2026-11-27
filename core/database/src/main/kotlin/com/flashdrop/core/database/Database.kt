@@ -37,6 +37,13 @@ interface TransferDao {
     @Query("SELECT * FROM transfer_sessions WHERE sessionId = :sessionId")
     fun findSession(sessionId: String): TransferSessionEntity?
 
+    /** An outgoing session learns who it talks to only after pairing; resuming needs that key. */
+    @Query(
+        "UPDATE transfer_sessions SET remoteFingerprint = :fingerprint, remoteDeviceName = :name, " +
+            "remoteDeviceId = :deviceId WHERE sessionId = :sessionId",
+    )
+    fun setRemote(sessionId: String, fingerprint: String, name: String, deviceId: String)
+
     @Query("SELECT * FROM transfer_files WHERE sessionId = :sessionId ORDER BY position")
     fun filesOf(sessionId: String): List<TransferFileEntity>
 

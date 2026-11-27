@@ -316,6 +316,43 @@ class TransferManager @Inject constructor(
         s.job = scope.launch { runSend(s) }
     }
 
+    override fun resumeSend(sessionId: String) {
+        scope.launch {
+            val current = active
+            if (current != null && current.sessionId == sessionId && current.direction == TransferDirection.SEND) {
+                retry() // still in memory: same as tapping Retry on the transfer screen
+                return@launch
+            }
+            val row = dao.findSession(sessionId) ?: return@launch
+            if (row.direction != TransferDirection.SEND.name || row.status != TransferStatus.Interrupted.name ||
+                row.remoteFingerprint.isBlank()
+            ) return@launch
+            val slots = dao.filesOf(sessionId).map {
+                FileSlot(it.fileId, it.fileName, it.relativePath, it.fileSize, it.mimeType, it.isDirectory, it.sourceUri)
+            }
+            val transport = TransportType.entries.firstOrNull { it.name == row.transport } ?: TransportType.LAN
+            val s = synchronized(lock) {
+                val busy = active
+                if (busy != null && !busy.status.isTerminal) return@launch
+                busy?.watchdog?.cancel()
+                ActiveSession(TransferDirection.SEND, sessionId, transport).also {
+                    it.peerName = row.remoteDeviceName
+                    it.peerDeviceId = row.remoteDeviceId
+                    // Pinned key: only the device that paired for this transfer is accepted, and
+                    // since it was confirmed then, no code is asked again.
+                    it.peerFingerprint = parseHex(row.remoteFingerprint)
+                    it.authenticated = true
+                    it.started = true
+                    it.persisted = true
+                    it.assignFiles(slots)
+                    active = it
+                }
+            }
+            publish(s)
+            s.job = scope.launch { runSend(s) }
+        }
+    }
+
     /**
      * Opens the link for a send. The first connection goes to the device the user picked. A
      * reconnection must reach the same authenticated key, but not necessarily the same address:
@@ -323,18 +360,27 @@ class TransferManager @Inject constructor(
      * old address fails, nearby devices are probed and the one proving the pinned key is used.
      */
     private suspend fun openLink(s: ActiveSession): FdtpLink {
-        val device = s.device ?: throw IOException("No device")
+        val device = s.device
         val pinned = s.peerFingerprint
-        val transport = transports.firstOrNull { it.type == device.transport }
-            ?: throw ProtocolException(ErrorCode.INTERNAL, "This connection type is not available")
-        if (!s.started || pinned == null) return transport.connect(device)
+        if (!s.started || pinned == null) {
+            if (device == null) throw IOException("No device")
+            val transport = transports.firstOrNull { it.type == device.transport }
+                ?: throw ProtocolException(ErrorCode.INTERNAL, "This connection type is not available")
+            return transport.connect(device)
+        }
 
-        try {
-            val link = transport.connect(device)
-            if (pinned.contentEquals(link.peerFingerprint)) return link
-            link.close()
-        } catch (e: IOException) {
-            // fall through to rediscovery
+        // A send resumed from History has no address yet: it goes straight to rediscovery.
+        if (device != null) {
+            try {
+                val transport = transports.firstOrNull { it.type == device.transport }
+                if (transport != null) {
+                    val link = transport.connect(device)
+                    if (pinned.contentEquals(link.peerFingerprint)) return link
+                    link.close()
+                }
+            } catch (e: IOException) {
+                // fall through to rediscovery
+            }
         }
         val tried = HashSet<String>()
         val flows = transports.filter { it.isAvailable() }.map { it.discover().catch { } }
@@ -343,7 +389,7 @@ class TransferManager @Inject constructor(
                 var match: FdtpLink? = null
                 for (candidate in candidates) {
                     // Joining a Wi-Fi Direct group prompts its owner, so never probe strangers there.
-                    if (candidate.transport == TransportType.WIFI_DIRECT && candidate.host != device.host) continue
+                    if (candidate.transport == TransportType.WIFI_DIRECT && candidate.host != device?.host) continue
                     if (!tried.add("${candidate.transport}/${candidate.host}/${candidate.port}")) continue
                     val link = try {
                         transports.first { it.type == candidate.transport }.connect(candidate)
@@ -384,7 +430,8 @@ class TransferManager @Inject constructor(
             attempt++
             if (attempt > MAX_RECONNECT_ATTEMPTS) {
                 s.canRetry = true
-                end(s, TransferStatus.Failed, "Connection lost")
+                // Kept resumable in History, also after FlashDrop is closed.
+                end(s, TransferStatus.Failed, "Connection lost", persistAs = TransferStatus.Interrupted)
                 return false
             }
             setStatus(s, TransferStatus.Interrupted, "Connection lost. Reconnecting…")
@@ -395,7 +442,8 @@ class TransferManager @Inject constructor(
         while (true) {
             bytesBefore = s.transferred.get()
             try {
-                setStatus(s, if (s.started) TransferStatus.Reconnecting else TransferStatus.Connecting, null)
+                val looking = if (s.device == null) "Looking for ${s.peerName}. Open Receive on that device." else null
+                setStatus(s, if (s.started) TransferStatus.Reconnecting else TransferStatus.Connecting, looking)
                 val link = openLink(s)
                 val engine = FdtpSender(link, local, s.sessionId, entries, resume = s.started, SendCallbacks(s), s.control)
                 s.sender = engine
@@ -491,7 +539,10 @@ class TransferManager @Inject constructor(
 
     private abstract inner class BaseCallbacks(protected val s: ActiveSession) {
         fun onStatus(status: TransferStatus) {
-            if (status == TransferStatus.Transferring) s.started = true
+            if (status == TransferStatus.Transferring && !s.started) {
+                s.started = true
+                rememberPeer(s)
+            }
             setStatus(s, status, null)
         }
 
@@ -599,7 +650,10 @@ class TransferManager @Inject constructor(
                 s.assignFiles(slots)
                 s.persisted = true
                 useDestination(s, store)
-                return Approval.Accepted(PersistentReceiveSink(sessionId, files, chunkSize, store, dao).also { s.sink = it })
+                // Files saved before the interruption keep their place in the summary.
+                val saved = dao.filesOf(sessionId).associate { it.fileId to it.destinationUri }
+                slots.forEachIndexed { i, slot -> saved[slot.fileId]?.let { s.setFileUri(i, it) } }
+                return Approval.Accepted(PersistentReceiveSink(sessionId, files, chunkSize, store, dao, s::setFileUri).also { s.sink = it })
             }
 
             claim(s)
@@ -637,7 +691,7 @@ class TransferManager @Inject constructor(
             if (!accepted) return Approval.Rejected("Declined")
 
             persistNew(s, digest, config.saveTreeUri.takeIf { store.rootUri != null })
-            return Approval.Accepted(PersistentReceiveSink(sessionId, files, chunkSize, store, dao).also { s.sink = it })
+            return Approval.Accepted(PersistentReceiveSink(sessionId, files, chunkSize, store, dao, s::setFileUri).also { s.sink = it })
         }
     }
 
@@ -704,6 +758,20 @@ class TransferManager @Inject constructor(
         }
     }
 
+    /** Stores the paired peer of an outgoing session, which makes it resumable later. */
+    private fun rememberPeer(s: ActiveSession) {
+        if (s.direction != TransferDirection.SEND || !s.persisted) return
+        val fingerprint = s.peerFingerprint ?: return
+        try {
+            dao.setRemote(s.sessionId, Fingerprints.hex(fingerprint), s.peerName, s.peerDeviceId)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not store the peer", e)
+        }
+    }
+
+    private fun parseHex(hex: String): ByteArray =
+        ByteArray(hex.length / 2) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+
     private fun persistNew(s: ActiveSession, manifestDigest: String, destinationTree: String?) {
         val now = System.currentTimeMillis()
         val session = TransferSessionEntity(
@@ -760,6 +828,14 @@ class TransferManager @Inject constructor(
                     if (row.status != TransferStatus.Interrupted.name) {
                         dao.updateSession(row.sessionId, TransferStatus.Interrupted.name, row.transferredBytes, "Interrupted", row.averageSpeed, row.updatedAt)
                     }
+                    continue
+                }
+                // An outgoing transfer that had paired and started can be resumed from History.
+                if (row.direction == TransferDirection.SEND.name && wasMidTransfer && fresh && row.remoteFingerprint.isNotBlank()) {
+                    dao.updateSession(
+                        row.sessionId, TransferStatus.Interrupted.name, row.transferredBytes,
+                        "Stopped when FlashDrop closed. Resume it from here.", row.averageSpeed, row.updatedAt,
+                    )
                     continue
                 }
                 if (row.direction == TransferDirection.RECEIVE.name) {
@@ -829,7 +905,7 @@ class TransferManager @Inject constructor(
         const val FREE_SPACE_RESERVE = 64L * 1024 * 1024
         val MID_TRANSFER_STATES = setOf(
             TransferStatus.Transferring.name, TransferStatus.Paused.name,
-            TransferStatus.Interrupted.name, TransferStatus.Verifying.name,
+            TransferStatus.Interrupted.name, TransferStatus.Verifying.name, TransferStatus.Reconnecting.name,
         )
     }
 }

@@ -28,6 +28,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
             saveLabel = p[SAVE_LABEL] ?: AppSettings.DEFAULT_SAVE_LABEL,
             notificationsEnabled = p[NOTIFICATIONS] ?: true,
             autoAcceptTrusted = p[AUTO_ACCEPT] ?: false,
+            hapticsEnabled = p[HAPTICS] ?: true,
         )
     }
 
@@ -44,6 +45,9 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     }
     suspend fun setAutoAcceptTrusted(value: Boolean) {
         store.edit { it[AUTO_ACCEPT] = value }
+    }
+    suspend fun setHaptics(value: Boolean) {
+        store.edit { it[HAPTICS] = value }
     }
 
     suspend fun setSaveLocation(treeUri: String?, label: String?) {
@@ -67,5 +71,6 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         val SAVE_LABEL = stringPreferencesKey("save_label")
         val NOTIFICATIONS = booleanPreferencesKey("notifications")
         val AUTO_ACCEPT = booleanPreferencesKey("auto_accept_trusted")
+        val HAPTICS = booleanPreferencesKey("haptics")
     }
 }

@@ -1,5 +1,6 @@
 package com.flashdrop.core.designsystem
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,7 +20,9 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -123,7 +126,9 @@ fun TransferRecordRow(record: TransferRecord, time: String, modifier: Modifier =
 }
 
 @Composable
-fun FileProgressRow(file: FileTransferState, modifier: Modifier = Modifier) {
+fun FileProgressRow(file: FileTransferState, modifier: Modifier = Modifier, actions: FileActions? = null) {
+    // A finished file opens on tap and has a share button; nothing else is interactive.
+    val openable = actions?.canOpen(file) == true
     // Read as one item, e.g. "photos/a.jpg, 45 percent" or "photos/a.jpg, 2.1 MB, verified".
     val spoken = when (file.status) {
         FileStatus.Transferring ->
@@ -133,8 +138,13 @@ fun FileProgressRow(file: FileTransferState, modifier: Modifier = Modifier) {
         FileStatus.Completed -> "${file.relativePath}, ${Formatters.bytes(file.size)}, verified"
         FileStatus.Failed -> "${file.relativePath}, failed"
     }
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     Row(
-        modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken },
+        Modifier.weight(1f)
+            .then(
+                if (openable) Modifier.clickable(onClickLabel = "Open") { actions?.open(file) } else Modifier,
+            )
+            .clearAndSetSemantics { contentDescription = spoken },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(fileIcon(file.name, file.isDirectory), contentDescription = null, tint = FdColors.TextSecondary, modifier = Modifier.size(22.dp))
@@ -162,6 +172,12 @@ fun FileProgressRow(file: FileTransferState, modifier: Modifier = Modifier) {
             FileStatus.Completed -> Icon(Icons.Rounded.CheckCircle, contentDescription = "Completed", tint = FdColors.Success, modifier = Modifier.size(20.dp))
             FileStatus.Failed -> Icon(Icons.Rounded.ErrorOutline, contentDescription = "Failed", tint = FdColors.Error, modifier = Modifier.size(20.dp))
             else -> Unit
+        }
+    }
+        if (openable) {
+            IconButton(onClick = { actions?.share(file) }) {
+                Icon(Icons.Rounded.Share, contentDescription = "Share ${file.name}", tint = FdColors.TextSecondary, modifier = Modifier.size(20.dp))
+            }
         }
     }
 }

@@ -38,6 +38,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +86,7 @@ import com.flashdrop.core.designsystem.FdColors
 import com.flashdrop.core.designsystem.FdProgressBar
 import com.flashdrop.core.designsystem.FdScaffold
 import com.flashdrop.core.designsystem.FileProgressRow
+import com.flashdrop.core.designsystem.rememberFileActions
 import com.flashdrop.core.designsystem.IconBadge
 import com.flashdrop.core.designsystem.PrimaryButton
 import com.flashdrop.core.designsystem.SecondaryButton
@@ -333,6 +336,13 @@ private fun IncomingView(request: IncomingRequest, onDecision: (Boolean) -> Unit
 private fun ActiveView(s: TransferSnapshot, viewModel: TransferViewModel) {
     val moving = s.status == TransferStatus.Transferring || s.status == TransferStatus.Paused ||
         s.status == TransferStatus.Verifying || s.status == TransferStatus.Interrupted || s.status == TransferStatus.Reconnecting
+    // Android 14+ lets Wi-Fi drop into power save once the screen is off, which slows big
+    // transfers down; while this screen shows a running transfer, the display stays on.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.weight(1f),
@@ -399,7 +409,7 @@ private fun ActiveView(s: TransferSnapshot, viewModel: TransferViewModel) {
                 item { Text("Current: ${s.currentFile}", style = MaterialTheme.typography.bodySmall, color = FdColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             item { SectionLabel("Files", Modifier.padding(top = 4.dp)) }
-            items(s.files, key = { it.fileId }) { file -> FileProgressRow(file, Modifier.animateItem()) }
+            items(s.files, key = { it.fileId }) { file -> FileProgressRow(file, Modifier.animateItem(), rememberFileActions()) }
         }
         Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SecondaryButton("Cancel", viewModel::cancel, Modifier.weight(1f), icon = Icons.Rounded.Close, color = FdColors.Error, haptic = Haptic.Reject)
@@ -479,7 +489,7 @@ private fun CompletionView(s: TransferSnapshot, onDone: () -> Unit, onRetry: () 
             }
             if (s.files.isNotEmpty()) {
                 item { SectionLabel("Files", Modifier.padding(top = 4.dp)) }
-                items(s.files, key = { it.fileId }) { file -> FileProgressRow(file) }
+                items(s.files, key = { it.fileId }) { file -> FileProgressRow(file, actions = rememberFileActions()) }
             }
         }
         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

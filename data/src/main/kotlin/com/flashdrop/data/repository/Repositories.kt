@@ -186,6 +186,8 @@ internal fun TransferFileEntity.toState() = FileTransferState(
     completedBytes = completedBytes,
     status = enumOr(status, FileStatus.Pending),
     isDirectory = isDirectory,
+    uri = destinationUri ?: sourceUri,
+    mimeType = mimeType,
 )
 
 private inline fun <reified T : Enum<T>> enumOr(name: String, fallback: T): T =
@@ -214,6 +216,10 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun setAutoAcceptTrusted(value: Boolean) {
         store.setAutoAcceptTrusted(value)
+    }
+
+    override suspend fun setHapticsEnabled(value: Boolean) {
+        store.setHaptics(value)
     }
 
     override suspend fun setSaveLocation(treeUri: String?) {

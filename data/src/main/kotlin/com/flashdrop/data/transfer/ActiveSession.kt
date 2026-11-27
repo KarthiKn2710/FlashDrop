@@ -49,6 +49,7 @@ internal class ActiveSession(val direction: TransferDirection, @Volatile var ses
     @Volatile var files: List<FileSlot> = emptyList()
     @Volatile private var fileBytes = AtomicLongArray(0)
     @Volatile private var fileStatus = AtomicReferenceArray<FileStatus>(0)
+    @Volatile private var fileUris = AtomicReferenceArray<String?>(0)
     @Volatile var totalBytes = 0L
     @Volatile var currentIndex = -1
     val transferred = AtomicLong()
@@ -88,6 +89,9 @@ internal class ActiveSession(val direction: TransferDirection, @Volatile var ses
         fileStatus = AtomicReferenceArray<FileStatus>(slots.size).also { array ->
             for (i in slots.indices) array.set(i, FileStatus.Pending)
         }
+        fileUris = AtomicReferenceArray<String?>(slots.size).also { array ->
+            for (i in slots.indices) array.set(i, slots[i].sourceUri)
+        }
         totalBytes = slots.sumOf { it.size }
         transferred.set(0)
     }
@@ -103,6 +107,12 @@ internal class ActiveSession(val direction: TransferDirection, @Volatile var ses
         val array = fileStatus
         if (index in 0 until array.length()) array.set(index, status)
         if (status == FileStatus.Transferring) currentIndex = index
+    }
+
+    /** Records where a received file was saved, so the summary can open it. */
+    fun setFileUri(index: Int, uri: String?) {
+        val array = fileUris
+        if (index in 0 until array.length()) array.set(index, uri)
     }
 
     fun fileStatus(index: Int): FileStatus = fileStatus.get(index)
@@ -154,7 +164,10 @@ internal class ActiveSession(val direction: TransferDirection, @Volatile var ses
         }
         val states = range.map { i ->
             val slot = slots[i]
-            FileTransferState(slot.fileId, slot.name, slot.relativePath, slot.size, fileBytes(i), fileStatus(i), slot.isDirectory)
+            FileTransferState(
+                slot.fileId, slot.name, slot.relativePath, slot.size, fileBytes(i), fileStatus(i), slot.isDirectory,
+                uri = fileUris.get(i), mimeType = slot.mimeType,
+            )
         }
         return TransferSnapshot(
             sessionId = sessionId,

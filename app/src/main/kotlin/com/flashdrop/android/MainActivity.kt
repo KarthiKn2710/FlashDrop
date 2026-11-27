@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -18,6 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -30,7 +35,9 @@ import androidx.compose.animation.slideOutHorizontally
 import com.flashdrop.core.designsystem.FdColors
 import com.flashdrop.core.designsystem.FdMotion
 import com.flashdrop.core.designsystem.FlashDropTheme
+import com.flashdrop.core.designsystem.LocalHapticsEnabled
 import com.flashdrop.domain.repository.SelectionRepository
+import com.flashdrop.domain.repository.SettingsRepository
 import com.flashdrop.domain.repository.TransferController
 import com.flashdrop.feature.history.HistoryDetailScreen
 import com.flashdrop.feature.history.HistoryScreen
@@ -98,8 +105,10 @@ object Routes {
 }
 
 @HiltViewModel
-class AppViewModel @Inject constructor(controller: TransferController) : ViewModel() {
+class AppViewModel @Inject constructor(controller: TransferController, settings: SettingsRepository) : ViewModel() {
     val session = controller.session
+    val hapticsEnabled = settings.settings.map { it.hapticsEnabled }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 }
 
 private fun NavHostController.openTransfer() {
@@ -118,6 +127,7 @@ private fun NavHostController.openTransfer() {
 fun FlashDropNavHost(shareRequest: Int = 0, appViewModel: AppViewModel = hiltViewModel()) {
     val nav = rememberNavController()
     val session by appViewModel.session.collectAsStateWithLifecycle()
+    val hapticsEnabled by appViewModel.hapticsEnabled.collectAsStateWithLifecycle()
 
     // Files shared from another app: show them on the selection screen, on top of Home.
     LaunchedEffect(shareRequest) {
@@ -134,6 +144,7 @@ fun FlashDropNavHost(shareRequest: Int = 0, appViewModel: AppViewModel = hiltVie
 
     // Forward: the new screen slides in a little from the right while fading in; back: reversed.
     // Short distances and durations keep it calm rather than showy.
+    CompositionLocalProvider(LocalHapticsEnabled provides hapticsEnabled) {
     NavHost(
         navController = nav,
         startDestination = Routes.HOME,
@@ -183,10 +194,15 @@ fun FlashDropNavHost(shareRequest: Int = 0, appViewModel: AppViewModel = hiltVie
             HistoryScreen(onBack = { nav.popBackStack() }, onOpen = { nav.navigate("history/$it") })
         }
         composable(Routes.HISTORY_DETAIL) {
-            HistoryDetailScreen(onBack = { nav.popBackStack() }, onSendAgain = { nav.navigate(Routes.DISCOVERY) })
+            HistoryDetailScreen(
+                onBack = { nav.popBackStack() },
+                onSendAgain = { nav.navigate(Routes.DISCOVERY) },
+                onResume = { nav.openTransfer() },
+            )
         }
         composable(Routes.SETTINGS) {
             SettingsScreen(onBack = { nav.popBackStack() })
         }
+    }
     }
 }

@@ -38,6 +38,12 @@ interface TransferController {
     /** Reconnects and resumes a send that failed after the connection was lost. */
     fun retry()
 
+    /**
+     * Resumes an interrupted outgoing transfer from History, also after FlashDrop was closed or
+     * the phone restarted. The receiver is found again by its key; finished files are skipped.
+     */
+    fun resumeSend(sessionId: String)
+
     /** Dismisses a finished session from the UI. */
     fun clearFinished()
 }
@@ -79,6 +85,7 @@ interface SettingsRepository {
     suspend fun setStayVisible(value: Boolean)
     suspend fun setNotificationsEnabled(value: Boolean)
     suspend fun setAutoAcceptTrusted(value: Boolean)
+    suspend fun setHapticsEnabled(value: Boolean)
 
     /** [treeUri] null restores the default Download/FlashDrop destination. */
     suspend fun setSaveLocation(treeUri: String?)

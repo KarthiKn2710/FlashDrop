@@ -28,6 +28,8 @@ internal class PersistentReceiveSink(
     private val chunkSize: Int,
     private val store: DestinationStore,
     private val dao: TransferDao,
+    /** Told where each file was saved (manifest index, document URI). */
+    private val onSaved: (Int, String) -> Unit = { _, _ -> },
 ) : ReceiveSink {
 
     /** Temporary document per file id, loaded once instead of being queried for every file. */
@@ -124,6 +126,7 @@ internal class PersistentReceiveSink(
                 val destination = store.finalize(temp, entry.relativePath)
                 temporaryUris[entry.fileId] = null
                 dao.finishFile(sessionId, entry.fileId, FileStatus.Completed.name, entry.fileSize, Hashing.hex(sha256), destination)
+                onSaved(index, destination)
                 if (checkpointed) dao.deleteCheckpoint(sessionId, entry.fileId)
             }
 

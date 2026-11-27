@@ -46,6 +46,9 @@ data class FileTransferState(
     val completedBytes: Long,
     val status: FileStatus,
     val isDirectory: Boolean = false,
+    /** Where the file can be opened: the saved copy when received, the original when sent. */
+    val uri: String? = null,
+    val mimeType: String = "",
 )
 
 /** Shown on both devices; the users compare [code] before confirming. */
@@ -140,6 +143,7 @@ data class AppSettings(
     val saveLabel: String = DEFAULT_SAVE_LABEL,
     val notificationsEnabled: Boolean = true,
     val autoAcceptTrusted: Boolean = false,
+    val hapticsEnabled: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_SAVE_LABEL = "Download/FlashDrop"

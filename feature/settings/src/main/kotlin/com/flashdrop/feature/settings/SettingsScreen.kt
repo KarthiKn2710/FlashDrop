@@ -88,6 +88,7 @@ class SettingsViewModel @Inject constructor(
     fun setDeviceName(name: String) = update { repository.setDeviceName(name) }
     fun setNotifications(value: Boolean) = update { repository.setNotificationsEnabled(value) }
     fun setAutoAccept(value: Boolean) = update { repository.setAutoAcceptTrusted(value) }
+    fun setHaptics(value: Boolean) = update { repository.setHapticsEnabled(value) }
     fun setSaveLocation(treeUri: String?) = update { repository.setSaveLocation(treeUri) }
     fun removeTrusted(deviceId: String) = update { trustedDevices.remove(deviceId) }
 
@@ -127,6 +128,13 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
                         "Keep receiving after you leave the Receive screen. A notification stays on while visible.",
                         settings.stayVisible,
                         viewModel::setStayVisible,
+                    )
+                    Divider()
+                    SwitchRow(
+                        "Haptic feedback",
+                        "Light vibrations when you tap and when a transfer finishes. Follows your phone's touch feedback setting.",
+                        settings.hapticsEnabled,
+                        viewModel::setHaptics,
                     )
                 }
             }

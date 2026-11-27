@@ -76,6 +76,7 @@ class TransferService : Service() {
     private var observer: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var lowLatencyLock: WifiManager.WifiLock? = null
     private var alertShown: String? = null
     private var lastSession: TransferSnapshot? = null
     private var notificationsEnabled = true
@@ -98,6 +99,10 @@ class TransferService : Service() {
         when (intent?.action) {
             ACTION_CANCEL -> controller.cancel()
             ACTION_STOP_RECEIVING -> controller.stopReceiving()
+            ACTION_PAUSE -> controller.pause()
+            ACTION_RESUME -> controller.resume()
+            ACTION_ACCEPT -> controller.respondToIncoming(true)
+            ACTION_DECLINE -> controller.respondToIncoming(false)
         }
         try {
             ServiceCompat.startForeground(
@@ -121,7 +126,8 @@ class TransferService : Service() {
             .map { (session, receiving) -> Triple(session, receiving, session?.let { (it.progress * 100).toInt() }) }
             .distinctUntilChanged { a, b ->
                 a.third == b.third && a.second == b.second && a.first?.status == b.first?.status &&
-                    a.first?.pairing == b.first?.pairing && a.first?.incoming == b.first?.incoming
+                    a.first?.pairing == b.first?.pairing && a.first?.incoming == b.first?.incoming &&
+                    a.first?.pausedLocally == b.first?.pausedLocally
             }
             .collect { (session, receiving, _) ->
                 if (session != null) lastSession = session
@@ -188,12 +194,15 @@ class TransferService : Service() {
             else -> "Connecting"
         }
         val showsProgress = session.status in PROGRESS_STATES
-        return builder
+        builder
             .setContentTitle("$verb ${session.peerName}")
             .setContentText(text)
             .setProgress(if (showsProgress) 100 else 0, percent, false)
-            .addAction(0, "Cancel", action(ACTION_CANCEL, 1))
-            .build()
+        when {
+            session.canPause -> builder.addAction(0, "Pause", action(ACTION_PAUSE, 3))
+            session.canResume -> builder.addAction(0, "Resume", action(ACTION_RESUME, 4))
+        }
+        return builder.addAction(0, "Cancel", action(ACTION_CANCEL, 1)).build()
     }
 
     /** Pairing codes and incoming requests need the user: raise a heads-up notification once. */
@@ -218,18 +227,26 @@ class TransferService : Service() {
             "${incoming!!.peerName} wants to send files" to
                 "${incoming.fileCount} ${if (incoming.fileCount == 1) "file" else "files"} · ${Formatters.bytes(incoming.totalBytes)}"
         }
-        notifications.notify(
-            NOTIFICATION_ALERT,
-            NotificationCompat.Builder(this, CHANNEL_REQUESTS)
-                .setSmallIcon(R.drawable.ic_stat_flashdrop)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setContentIntent(openApp())
-                .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .build(),
-        )
+        val builder = NotificationCompat.Builder(this, CHANNEL_REQUESTS)
+            .setSmallIcon(R.drawable.ic_stat_flashdrop)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(openApp())
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+        // An incoming request can be answered right from the notification. Accepting saves files
+        // to this phone, so on a locked phone it asks for the unlock first; declining never does.
+        // Pairing is left to the app, where both codes are shown side by side with the warning.
+        if (incoming != null) {
+            builder.addAction(NotificationCompat.Action.Builder(0, "Decline", action(ACTION_DECLINE, 5)).build())
+            builder.addAction(
+                NotificationCompat.Action.Builder(0, "Accept", action(ACTION_ACCEPT, 6))
+                    .setAuthenticationRequired(true)
+                    .build(),
+            )
+        }
+        notifications.notify(NOTIFICATION_ALERT, builder.build())
     }
 
     private fun postResult(session: TransferSnapshot) {
@@ -272,11 +289,23 @@ class TransferService : Service() {
                         acquire()
                     }
             }
+            // The high-performance lock above does nothing from Android 14 on. The low-latency one
+            // keeps Wi-Fi out of power save, but only while FlashDrop is on screen; the Transfer
+            // screen therefore keeps the display on while a transfer runs.
+            if (lowLatencyLock == null) {
+                lowLatencyLock = applicationContext.getSystemService(WifiManager::class.java)
+                    ?.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "flashdrop:transfer-latency")?.apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+            }
         } else {
             wakeLock?.let { if (it.isHeld) it.release() }
             wakeLock = null
             wifiLock?.let { if (it.isHeld) it.release() }
             wifiLock = null
+            lowLatencyLock?.let { if (it.isHeld) it.release() }
+            lowLatencyLock = null
         }
     }
 
@@ -295,6 +324,10 @@ class TransferService : Service() {
         const val NOTIFICATION_RESULT = 3
         const val ACTION_CANCEL = "com.flashdrop.action.CANCEL"
         const val ACTION_STOP_RECEIVING = "com.flashdrop.action.STOP_RECEIVING"
+        const val ACTION_PAUSE = "com.flashdrop.action.PAUSE"
+        const val ACTION_RESUME = "com.flashdrop.action.RESUME"
+        const val ACTION_ACCEPT = "com.flashdrop.action.ACCEPT"
+        const val ACTION_DECLINE = "com.flashdrop.action.DECLINE"
         const val MAX_LOCK_MS = 6L * 60 * 60 * 1000
         val PROGRESS_STATES = setOf(TransferStatus.Transferring, TransferStatus.Paused, TransferStatus.Verifying)
     }
