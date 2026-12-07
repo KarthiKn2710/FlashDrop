@@ -48,6 +48,9 @@ import com.flashdrop.core.designsystem.FdColors
 import com.flashdrop.core.designsystem.FdScaffold
 import com.flashdrop.core.designsystem.SectionLabel
 import com.flashdrop.core.model.AppSettings
+import com.flashdrop.core.model.ThemeMode
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.RadioButton
 import com.flashdrop.core.model.Diagnostics
 import com.flashdrop.core.model.TransportType
 import com.flashdrop.core.model.TrustedDeviceInfo
@@ -89,6 +92,7 @@ class SettingsViewModel @Inject constructor(
     fun setNotifications(value: Boolean) = update { repository.setNotificationsEnabled(value) }
     fun setAutoAccept(value: Boolean) = update { repository.setAutoAcceptTrusted(value) }
     fun setHaptics(value: Boolean) = update { repository.setHapticsEnabled(value) }
+    fun setTheme(value: ThemeMode) = update { repository.setThemeMode(value) }
     fun setSaveLocation(treeUri: String?) = update { repository.setSaveLocation(treeUri) }
     fun removeTrusted(deviceId: String) = update { trustedDevices.remove(deviceId) }
 
@@ -108,6 +112,7 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings = state.settings
     var editingName by rememberSaveable { mutableStateOf(false) }
+    var choosingTheme by rememberSaveable { mutableStateOf(false) }
     val haptics = rememberHaptics()
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) viewModel.setSaveLocation(uri.toString())
@@ -136,6 +141,8 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
                         settings.hapticsEnabled,
                         viewModel::setHaptics,
                     )
+                    Divider()
+                    ValueRow("Appearance", settings.themeMode.label, null) { choosingTheme = true }
                 }
             }
             item {
@@ -213,6 +220,32 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
         }
     }
 
+    if (choosingTheme) {
+        AlertDialog(
+            onDismissRequest = { choosingTheme = false },
+            title = { Text("Appearance") },
+            text = {
+                Column {
+                    for (mode in ThemeMode.entries) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .selectable(selected = settings.themeMode == mode, role = Role.RadioButton) {
+                                    viewModel.setTheme(mode)
+                                    choosingTheme = false
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = settings.themeMode == mode, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            Text(mode.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosingTheme = false }) { Text("Close") } },
+        )
+    }
     if (editingName) {
         var name by rememberSaveable { mutableStateOf(settings.deviceName) }
         AlertDialog(

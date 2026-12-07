@@ -3,6 +3,9 @@ package com.flashdrop.protocol
 import com.flashdrop.core.model.TransferStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +32,8 @@ class FdtpSender(
     private val callbacks: SenderCallbacks,
     private val control: SessionControl,
     private val requestedChunkSize: Int = Fdtp.DEFAULT_CHUNK,
+    /** One-time token from the receiver's QR code, handed back to prove the code was scanned. */
+    private val pairingToken: ByteArray = ByteArray(0),
 ) {
     @Volatile
     private var connection: FdtpConnection? = null
@@ -55,6 +60,7 @@ class FdtpSender(
                 capabilities = Fdtp.CAP_RESUME,
                 requiredCapabilities = 0,
                 maxChunkSize = Fdtp.MAX_CHUNK,
+                pairingToken = pairingToken,
             ),
         )
         val hello = conn.expect<ServerHello>(FrameType.SERVER_HELLO)
@@ -161,6 +167,19 @@ class FdtpSender(
         var sent = 0L
         var expectedVerifications = 0
 
+        // Small files are read ahead in the background: opening a document costs more than
+        // sending a few kilobytes, and would otherwise stall the connection between files.
+        val prefetched = HashMap<Int, Deferred<ByteArray?>>()
+        var prefetchFrom = 0
+        fun prefetch() {
+            while (prefetched.size < PREFETCH_FILES && prefetchFrom < entries.size) {
+                val i = prefetchFrom++
+                val e = entries[i]
+                if (e.isDirectory || e.fileSize > PREFETCH_MAX || resumeState[e.fileId] != null) continue
+                prefetched[i] = scope.async(PREFETCH_IO) { readWhole(i, e.fileSize.toInt()) }
+            }
+        }
+
         try {
         for ((index, entry) in entries.withIndex()) {
             if (entry.isDirectory) continue
@@ -180,12 +199,19 @@ class FdtpSender(
             var position = 0L
             var aborted = false
             callbacks.onFileStarted(index, startOffset)
-            val source = try {
-                callbacks.openSource(index)
-            } catch (e: IOException) {
-                null
-            } catch (e: SecurityException) {
-                null
+            prefetch()
+            val early = prefetched.remove(index)
+            prefetch()
+            val source = if (early != null) {
+                early.await()?.let { ByteArraySource(it) }
+            } else {
+                try {
+                    callbacks.openSource(index)
+                } catch (e: IOException) {
+                    null
+                } catch (e: SecurityException) {
+                    null
+                }
             }
             if (source == null) {
                 aborted = true
@@ -285,8 +311,46 @@ class FdtpSender(
         }
     }
 
+    /** Reads a whole small file, or null when it cannot be read to its announced size. */
+    private fun readWhole(index: Int, size: Int): ByteArray? {
+        val source = try {
+            callbacks.openSource(index)
+        } catch (e: IOException) {
+            return null
+        } catch (e: SecurityException) {
+            return null
+        }
+        return try {
+            val data = ByteArray(size)
+            if (readChunk(source, data, size) == size) data else null
+        } finally {
+            try {
+                source.close()
+            } catch (_: IOException) {
+            }
+        }
+    }
+
+    private class ByteArraySource(private val data: ByteArray) : SourceReader {
+        private var position = 0
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (position >= data.size) return -1
+            val n = minOf(length, data.size - position)
+            System.arraycopy(data, position, buffer, offset, n)
+            position += n
+            return n
+        }
+        override fun close() {}
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     private companion object {
         const val PEER_REASON_GRACE_MS = 1_000L
+
+        /** Files up to this size are read ahead, at most this many at a time (16 MB). */
+        const val PREFETCH_MAX = 1L shl 20
+        const val PREFETCH_FILES = 16
+        val PREFETCH_IO = Dispatchers.IO.limitedParallelism(4)
     }
 
     /** Reads exactly [want] bytes unless the source ends or fails; returns the bytes read. */

@@ -20,7 +20,13 @@ interface FdtpLink : Closeable {
 
 data class LocalDevice(val deviceId: String, val displayName: String)
 
-class PeerInfo(val deviceId: String, val displayName: String, val fingerprint: ByteArray)
+class PeerInfo(
+    val deviceId: String,
+    val displayName: String,
+    val fingerprint: ByteArray,
+    /** Token the sender read from this receiver's QR code; empty otherwise. */
+    val pairingToken: ByteArray = ByteArray(0),
+)
 
 /** Shared between the session owner and the engine; flipping [localPaused] pauses or resumes. */
 class SessionControl {

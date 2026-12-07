@@ -121,12 +121,13 @@ class TestSender(private val files: List<TestFile>, private val acceptPairing: B
 
 /** In-memory destination that survives across connections, so resume can be exercised. */
 class MemorySink(private val entries: List<FileEntry>) : ReceiveSink {
-    val partial = HashMap<Int, ByteArray>()
-    val committed = HashMap<Int, Long>()
-    val finalized = HashMap<Int, ByteArray>()
-    val discarded = HashSet<Int>()
-    val directories = HashSet<Int>()
-    var bytesWritten = 0L
+    val partial: MutableMap<Int, ByteArray> = java.util.concurrent.ConcurrentHashMap()
+    val committed: MutableMap<Int, Long> = java.util.concurrent.ConcurrentHashMap()
+    val finalized: MutableMap<Int, ByteArray> = java.util.concurrent.ConcurrentHashMap()
+    val discarded: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    val directories: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val written = java.util.concurrent.atomic.AtomicLong()
+    val bytesWritten: Long get() = written.get()
 
     override fun resumeState(): List<FileResume> = entries.mapIndexedNotNull { i, e ->
         when {
@@ -146,7 +147,7 @@ class MemorySink(private val entries: List<FileEntry>) : ReceiveSink {
             override fun readPrefix(digest: MessageDigest, length: Long) = digest.update(data, 0, length.toInt())
             override fun write(buffer: ByteArray, offset: Int, length: Int) {
                 data += buffer.copyOfRange(offset, offset + length)
-                bytesWritten += length
+                written.addAndGet(length.toLong())
                 partial[index] = data
             }
             override fun commit(position: Long) {

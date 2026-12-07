@@ -32,9 +32,14 @@ internal class PersistentReceiveSink(
     private val onSaved: (Int, String) -> Unit = { _, _ -> },
 ) : ReceiveSink {
 
-    /** Temporary document per file id, loaded once instead of being queried for every file. */
-    private val temporaryUris: HashMap<String, String?> by lazy {
-        HashMap<String, String?>().also { map -> dao.filesOf(sessionId).forEach { map[it.fileId] = it.temporaryUri } }
+    /**
+     * Temporary document per file id, loaded once instead of being queried for every file.
+     * Small files are stored by several workers at once, hence the synchronised map.
+     */
+    private val temporaryUris: MutableMap<String, String?> by lazy {
+        java.util.Collections.synchronizedMap(
+            HashMap<String, String?>().also { map -> dao.filesOf(sessionId).forEach { map[it.fileId] = it.temporaryUri } },
+        )
     }
 
     override fun resumeState(): List<FileResume> {

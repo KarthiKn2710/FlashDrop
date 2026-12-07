@@ -21,6 +21,8 @@ class ClientHello(
     /** Capabilities the peer must support, otherwise the session fails explicitly. */
     @ProtoNumber(7) val requiredCapabilities: Long = 0,
     @ProtoNumber(8) val maxChunkSize: Int = 0,
+    /** One-time token from the receiver's QR code; empty when the user picked a device. */
+    @ProtoNumber(9) val pairingToken: ByteArray = ByteArray(0),
 )
 
 @Serializable

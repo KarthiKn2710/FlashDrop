@@ -222,6 +222,10 @@ class SettingsRepositoryImpl @Inject constructor(
         store.setHaptics(value)
     }
 
+    override suspend fun setThemeMode(value: com.flashdrop.core.model.ThemeMode) {
+        store.setTheme(value)
+    }
+
     override suspend fun setSaveLocation(treeUri: String?) {
         if (treeUri == null) {
             store.setSaveLocation(null, null)

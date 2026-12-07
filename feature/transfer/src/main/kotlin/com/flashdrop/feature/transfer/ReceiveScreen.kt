@@ -6,7 +6,17 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -157,6 +167,21 @@ fun ReceiveScreen(onBack: () -> Unit, onSession: () -> Unit, viewModel: ReceiveV
                 SecondaryButton("Try again", { viewModel.stop(); viewModel.start() })
             }
 
+            val invite = receiving.invite
+            if (receiving.visible && invite != null) {
+                FdCard(Modifier.fillMaxWidth()) {
+                    SectionLabel("Scan to connect")
+                    Spacer(Modifier.height(12.dp))
+                    QrCode(invite, Modifier.align(Alignment.CenterHorizontally).size(208.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "On the sending device, tap Send, then Scan QR code. No pairing code is needed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FdColors.TextSecondary,
+                    )
+                }
+            }
+
             if (receiving.visible && receiving.addresses.isNotEmpty()) {
                 FdCard(Modifier.fillMaxWidth()) {
                     SectionLabel("Manual address")
@@ -175,6 +200,31 @@ fun ReceiveScreen(onBack: () -> Unit, onSession: () -> Unit, viewModel: ReceiveV
 
             if (receiving.visible) {
                 SecondaryButton("Stop receiving", { viewModel.stop(); onBack() }, Modifier.fillMaxWidth(), haptic = Haptic.Reject)
+            }
+        }
+    }
+}
+
+/** The receiver's invite as a QR code: dark modules on white, whatever the theme, so it scans. */
+@Composable
+private fun QrCode(text: String, modifier: Modifier = Modifier) {
+    val matrix = remember(text) {
+        QRCodeWriter().encode(
+            text, BarcodeFormat.QR_CODE, 0, 0,
+            mapOf(EncodeHintType.MARGIN to 0, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M),
+        )
+    }
+    Canvas(
+        modifier
+            .clip(MaterialTheme.shapes.medium)
+            .background(Color.White)
+            .padding(12.dp)
+            .semantics { contentDescription = "QR code for connecting to this device" },
+    ) {
+        val cell = size.minDimension / matrix.width
+        for (y in 0 until matrix.height) {
+            for (x in 0 until matrix.width) {
+                if (matrix[x, y]) drawRect(Color.Black, Offset(x * cell, y * cell), Size(cell + 0.5f, cell + 0.5f))
             }
         }
     }

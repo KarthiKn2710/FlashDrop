@@ -11,6 +11,7 @@ import com.flashdrop.core.database.TransferSessionEntity
 import com.flashdrop.core.database.TrustedDeviceDao
 import com.flashdrop.core.database.TrustedDeviceEntity
 import com.flashdrop.core.datastore.SettingsStore
+import com.flashdrop.core.model.Invite
 import com.flashdrop.core.model.AppSettings
 import com.flashdrop.core.model.FileStatus
 import com.flashdrop.core.model.IncomingRequest
@@ -66,6 +67,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.FileNotFoundException
+import java.security.MessageDigest
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
@@ -108,6 +110,9 @@ class TransferManager @Inject constructor(
      * their search.
      */
     private val advertisedId = Hashing.hex(Hashing.randomBytes(6))
+
+    /** Token in the QR code shown while receiving; new for every receive session. */
+    @Volatile private var inviteToken = ByteArray(0)
     private val provisional = AtomicInteger()
 
     init {
@@ -155,6 +160,8 @@ class TransferManager @Inject constructor(
     private suspend fun listen() {
         val name = settings.current().deviceName
         val advertisement = Advertisement(advertisedId, name)
+        val token = Hashing.randomBytes(16)
+        inviteToken = token
         _receiving.value = ReceiveState(deviceName = name)
         try {
             val available = transports.filter { it.isAvailable() }
@@ -171,12 +178,18 @@ class TransferManager @Inject constructor(
                     is ListenEvent.Started -> _receiving.update { current ->
                         // Only address-based transports (LAN) contribute a manual address.
                         val hasAddress = event.addresses.isNotEmpty()
+                        val invite = if (!hasAddress) current.invite else {
+                            Invite(event.addresses, event.port, Fingerprints.hex(identity.fingerprint), Hashing.hex(token), name)
+                                .encode()
+                                .also { if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "Invite: $it") }
+                        }
                         current.copy(
                             visible = true,
                             deviceName = name,
                             addresses = if (hasAddress) event.addresses else current.addresses,
                             port = if (hasAddress) event.port else current.port,
                             error = null,
+                            invite = invite,
                         )
                     }
                     is ListenEvent.Incoming -> onIncomingLink(event.link, event.transport, advertisement)
@@ -300,6 +313,10 @@ class TransferManager @Inject constructor(
             ActiveSession(TransferDirection.SEND, UUID.randomUUID().toString(), device.transport).also {
                 it.device = device
                 it.peerName = device.displayName
+                if (device.fingerprint.isNotEmpty()) {
+                    it.expectedFingerprint = parseHex(device.fingerprint)
+                    it.pairingToken = parseHex(device.pairingToken)
+                }
                 it.assignFiles(buildSlots(items))
                 active = it
             }
@@ -366,7 +383,13 @@ class TransferManager @Inject constructor(
             if (device == null) throw IOException("No device")
             val transport = transports.firstOrNull { it.type == device.transport }
                 ?: throw ProtocolException(ErrorCode.INTERNAL, "This connection type is not available")
-            return transport.connect(device)
+            val link = connectAny(transport, s, device)
+            val expected = s.expectedFingerprint
+            if (expected != null && !expected.contentEquals(link.peerFingerprint)) {
+                link.close()
+                throw ProtocolException(ErrorCode.AUTH_FAILED, "The device at that address is not the one in the QR code")
+            }
+            return link
         }
 
         // A send resumed from History has no address yet: it goes straight to rediscovery.
@@ -408,6 +431,21 @@ class TransferManager @Inject constructor(
         } ?: throw IOException("The other device is not reachable")
     }
 
+    /** A QR code lists every address of the receiver; the first one that answers is used. */
+    private suspend fun connectAny(transport: TransferTransport, s: ActiveSession, device: RemoteDevice): FdtpLink {
+        val hosts = device.hosts.ifEmpty { listOf(device.host) }
+        var failure: IOException? = null
+        for (host in hosts) {
+            val candidate = if (host == device.host) device else device.copy(host = host)
+            try {
+                return transport.connect(candidate).also { s.device = candidate }
+            } catch (e: IOException) {
+                failure = e
+            }
+        }
+        throw failure ?: IOException("No address")
+    }
+
     private suspend fun runSend(s: ActiveSession) {
         val local = LocalDevice(Hashing.hex(Hashing.randomBytes(6)), settings.current().deviceName)
         if (!s.persisted) persistNew(s, manifestDigest = "", destinationTree = null)
@@ -445,7 +483,10 @@ class TransferManager @Inject constructor(
                 val looking = if (s.device == null) "Looking for ${s.peerName}. Open Receive on that device." else null
                 setStatus(s, if (s.started) TransferStatus.Reconnecting else TransferStatus.Connecting, looking)
                 val link = openLink(s)
-                val engine = FdtpSender(link, local, s.sessionId, entries, resume = s.started, SendCallbacks(s), s.control)
+                val engine = FdtpSender(
+                    link, local, s.sessionId, entries, resume = s.started, SendCallbacks(s), s.control,
+                    pairingToken = s.pairingToken,
+                )
                 s.sender = engine
                 finish(s, engine.run())
                 return
@@ -568,6 +609,21 @@ class TransferManager @Inject constructor(
             s.peerDeviceId = peer.deviceId
             if (s.authenticated && s.peerFingerprint?.contentEquals(peer.fingerprint) == true) return true
             s.peerFingerprint = peer.fingerprint
+
+            // A scanned QR code authenticates both ends: the sender checked the receiver's key
+            // against the code, and the receiver gets its one-time token back over that link.
+            val expected = s.expectedFingerprint
+            if (s.direction == TransferDirection.SEND && expected != null && expected.contentEquals(peer.fingerprint)) {
+                s.authenticated = true
+                return true
+            }
+            val token = inviteToken
+            if (s.direction == TransferDirection.RECEIVE && token.isNotEmpty() && peer.pairingToken.size == token.size &&
+                MessageDigest.isEqual(peer.pairingToken, token)
+            ) {
+                s.authenticated = true
+                return true
+            }
 
             val now = System.currentTimeMillis()
             if (trustedDao.find(hex) != null) {

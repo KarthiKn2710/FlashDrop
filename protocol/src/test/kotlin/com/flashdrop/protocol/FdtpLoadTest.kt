@@ -47,10 +47,10 @@ class FdtpLoadTest {
     /** Destination that keeps only counters and resumable prefixes it can regenerate. */
     private class CountingSink(private val entries: List<FileEntry>) : ReceiveSink {
         val written = AtomicLong()
-        val committed = HashMap<Int, Long>()
-        val finalized = HashSet<Int>()
-        val discarded = HashSet<Int>()
-        var contentErrors = 0
+        val committed: MutableMap<Int, Long> = java.util.concurrent.ConcurrentHashMap()
+        val finalized: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        val discarded: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        @Volatile var contentErrors = 0
 
         override fun resumeState(): List<FileResume> = entries.mapIndexedNotNull { i, e ->
             when {
@@ -153,6 +153,47 @@ class FdtpLoadTest {
         assertEquals(count, received.getOrThrow().completed.size)
         assertEquals(sizes.sum(), receiver.sink!!.written.get())
         println("LOAD 10,000 small files: %.1f s, %.0f files/s".format(seconds, count / seconds))
+    }
+
+    /** Storage that takes 5 ms per file, like a provider insert plus publish on a phone. */
+    @Test
+    fun smallFilesAreStoredInParallelWithTheNetwork() {
+        val count = 600
+        val sizes = LongArray(count) { 2_000L + it }
+        val names = List(count) { "photos/img-$it.jpg" }
+        val receiver = object : RecordingEvents(), ReceiverCallbacks {
+            var sink: CountingSink? = null
+            override suspend fun confirmPairing(peer: PeerInfo, code: String) = true
+            override suspend fun approve(
+                peer: PeerInfo, sessionId: String, manifestDigest: ByteArray,
+                files: List<FileEntry>, totalBytes: Long, chunkSize: Int,
+            ): Approval {
+                val counting = CountingSink(files).also { sink = it }
+                return Approval.Accepted(object : ReceiveSink by counting {
+                    override fun openFile(index: Int, offset: Long): FileSink {
+                        Thread.sleep(5)
+                        return counting.openFile(index, offset)
+                    }
+                })
+            }
+        }
+        val started = System.nanoTime()
+        val (sent, received) = runBlocking {
+            supervisorScope {
+                val pair = linkPair()
+                val r = async(Dispatchers.IO) { runCatching { FdtpReceiver(pair.serverLink(), SERVER, receiver, SessionControl()).run() } }
+                val s = async(Dispatchers.IO) {
+                    runCatching { FdtpSender(pair.clientLink(), CLIENT, SESSION, entries(names, sizes), false, SyntheticSender(sizes), SessionControl()).run() }
+                }
+                s.await() to r.await()
+            }
+        }
+        val seconds = (System.nanoTime() - started) / 1e9
+        assertEquals(count, sent.getOrThrow().completed.size)
+        assertEquals(count, received.getOrThrow().completed.size)
+        assertEquals(0, receiver.sink!!.contentErrors)
+        println("LOAD 600 small files, 5 ms storage each: %.2f s (one at a time would take over %.1f s)".format(seconds, count * 0.005))
+        assertTrue("storage must overlap: took $seconds s", seconds < count * 0.005 * 0.6)
     }
 
     @Test

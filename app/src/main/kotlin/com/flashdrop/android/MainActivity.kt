@@ -1,6 +1,13 @@
 package com.flashdrop.android
 
 import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
+import com.flashdrop.core.model.ThemeMode
+import androidx.compose.runtime.mutableStateOf
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -58,17 +65,34 @@ class MainActivity : ComponentActivity() {
     /** Bumped each time files arrive from another app's Share menu; the nav host opens Send. */
     private var shareRequest by mutableIntStateOf(0)
 
+    /** The device picked in the share sheet (Direct Share), if any. */
+    private var shareTarget by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val dark = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        enableEdgeToEdge(statusBarStyle = dark, navigationBarStyle = dark)
         // Only a fresh launch carries a new share: a recreated activity has already handled it,
         // and reopening from Recents replays the old intent.
         val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !fromHistory) handleShare(intent)
         setContent {
-            FlashDropTheme {
-                Surface(Modifier.fillMaxSize(), color = FdColors.Background) { FlashDropNavHost(shareRequest) }
+            val appViewModel: AppViewModel = hiltViewModel()
+            val mode by appViewModel.themeMode.collectAsStateWithLifecycle()
+            val dark = when (mode) {
+                ThemeMode.Dark -> true
+                ThemeMode.Light -> false
+                ThemeMode.System -> isSystemInDarkTheme()
+            }
+            // Status and navigation bar icons follow the theme: light icons on dark, dark on light.
+            DisposableEffect(dark) {
+                val transparent = android.graphics.Color.TRANSPARENT
+                val style = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                onDispose {}
+            }
+            FlashDropTheme(darkTheme = dark) {
+                Surface(Modifier.fillMaxSize(), color = FdColors.Background) {
+                    FlashDropNavHost(shareRequest, shareTarget, appViewModel)
+                }
             }
         }
     }
@@ -89,6 +113,7 @@ class MainActivity : ComponentActivity() {
         // A share is a fresh choice of what to send, so it replaces anything picked earlier.
         selection.clear()
         selection.addFiles(uris.map { it.toString() })
+        shareTarget = DirectShare.targetOf(intent)
         shareRequest++
     }
 }
@@ -109,6 +134,8 @@ class AppViewModel @Inject constructor(controller: TransferController, settings:
     val session = controller.session
     val hapticsEnabled = settings.settings.map { it.hapticsEnabled }
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val themeMode = settings.settings.map { it.themeMode }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.System)
 }
 
 private fun NavHostController.openTransfer() {
@@ -124,15 +151,17 @@ private fun NavHostController.openTransfer() {
  * Home, then Receive: incoming request, pairing and approval, transfer.
  */
 @Composable
-fun FlashDropNavHost(shareRequest: Int = 0, appViewModel: AppViewModel = hiltViewModel()) {
+fun FlashDropNavHost(shareRequest: Int = 0, shareTarget: String? = null, appViewModel: AppViewModel = hiltViewModel()) {
     val nav = rememberNavController()
     val session by appViewModel.session.collectAsStateWithLifecycle()
     val hapticsEnabled by appViewModel.hapticsEnabled.collectAsStateWithLifecycle()
 
-    // Files shared from another app: show them on the selection screen, on top of Home.
+    // Files shared from another app: show them on the selection screen, on top of Home. Shared
+    // to a device from the share sheet: go straight to finding that device.
     LaunchedEffect(shareRequest) {
         if (shareRequest == 0) return@LaunchedEffect
-        nav.navigate(Routes.SEND) {
+        val route = if (shareTarget != null) "${Routes.DISCOVERY}?to=${Uri.encode(shareTarget)}" else Routes.SEND
+        nav.navigate(route) {
             popUpTo(Routes.HOME)
             launchSingleTop = true
         }
@@ -178,8 +207,15 @@ fun FlashDropNavHost(shareRequest: Int = 0, appViewModel: AppViewModel = hiltVie
         composable(Routes.SEND) {
             SelectionScreen(onBack = { nav.popBackStack() }, onContinue = { nav.navigate(Routes.DISCOVERY) })
         }
-        composable(Routes.DISCOVERY) {
-            DiscoveryScreen(onBack = { nav.popBackStack() }, onStarted = { nav.openTransfer() })
+        composable(
+            "${Routes.DISCOVERY}?to={to}",
+            arguments = listOf(navArgument("to") { type = NavType.StringType; nullable = true; defaultValue = null }),
+        ) { entry ->
+            DiscoveryScreen(
+                onBack = { nav.popBackStack() },
+                onStarted = { nav.openTransfer() },
+                autoTarget = entry.arguments?.getString("to"),
+            )
         }
         composable(Routes.RECEIVE) {
             ReceiveScreen(onBack = { nav.popBackStack() }, onSession = { nav.openTransfer() })

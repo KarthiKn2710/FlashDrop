@@ -16,8 +16,8 @@ android {
         applicationId = "com.flashdrop.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 5
+        versionName = "1.1.0"
     }
 
     // Release signing reads keystore.properties (git-ignored). Without it the release build is

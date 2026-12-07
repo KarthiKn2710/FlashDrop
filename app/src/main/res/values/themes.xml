@@ -1,8 +1,9 @@
 <resources>
-    <color name="fd_background">#101216</color>
-    <color name="fd_accent">#A78BFA</color>
+    <!-- Launch window before Compose draws; values-night holds the dark one. -->
+    <color name="fd_background">#F5F6FA</color>
+    <color name="fd_accent">#6D28D9</color>
 
-    <style name="Theme.FlashDrop" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.FlashDrop" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/fd_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>

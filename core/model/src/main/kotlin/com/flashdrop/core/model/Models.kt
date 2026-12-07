@@ -26,6 +26,12 @@ data class RemoteDevice(
     val host: String,
     val port: Int,
     val protocolMajor: Int = 1,
+    /** From a scanned QR code: the key the device must present (hex), else empty. */
+    val fingerprint: String = "",
+    /** From a scanned QR code: the receiver's one-time token (hex), else empty. */
+    val pairingToken: String = "",
+    /** Every address to try, in order; empty means [host] only. */
+    val hosts: List<String> = emptyList(),
 )
 
 /** One item picked for sending. [relativePath] includes the file name and uses '/' separators. */
@@ -106,6 +112,8 @@ data class ReceiveState(
     val addresses: List<String> = emptyList(),
     val port: Int = 0,
     val error: String? = null,
+    /** Text of the QR code a sender can scan to connect, when reachable over a network. */
+    val invite: String? = null,
 )
 
 data class TransferRecord(
@@ -144,11 +152,15 @@ data class AppSettings(
     val notificationsEnabled: Boolean = true,
     val autoAcceptTrusted: Boolean = false,
     val hapticsEnabled: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.System,
 ) {
     companion object {
         const val DEFAULT_SAVE_LABEL = "Download/FlashDrop"
     }
 }
+
+/** Light or dark colours; [System] follows the phone's dark theme setting. */
+enum class ThemeMode(val label: String) { System("Same as phone"), Dark("Dark"), Light("Light") }
 
 data class Diagnostics(
     val protocolVersion: String,

@@ -292,7 +292,8 @@ fun FdProgressBar(progress: Float, modifier: Modifier = Modifier, color: Color =
  */
 @Composable
 fun DeviceAvatar(name: String, modifier: Modifier = Modifier, size: Dp = 44.dp) {
-    val color = AVATAR_COLORS[(name.hashCode() and Int.MAX_VALUE) % AVATAR_COLORS.size]
+    val colors = if (FdColors.isDark) AVATAR_COLORS else AVATAR_COLORS_LIGHT
+    val color = colors[(name.hashCode() and Int.MAX_VALUE) % colors.size]
     val initial = name.trim().firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
     Box(
         modifier.size(size).clip(CircleShape).background(color.copy(alpha = 0.18f)).clearAndSetSemantics {},
@@ -305,6 +306,12 @@ fun DeviceAvatar(name: String, modifier: Modifier = Modifier, size: Dp = 44.dp) 
 private val AVATAR_COLORS = listOf(
     Color(0xFFA78BFA), Color(0xFF5EEAD4), Color(0xFFFBBF24),
     Color(0xFFF9A8D4), Color(0xFF7DD3FC), Color(0xFFBEF264),
+)
+
+/** Same hues, dark enough to read on white. */
+private val AVATAR_COLORS_LIGHT = listOf(
+    Color(0xFF6D28D9), Color(0xFF0F766E), Color(0xFFB45309),
+    Color(0xFFBE185D), Color(0xFF0369A1), Color(0xFF4D7C0F),
 )
 
 /** Round tinted container for a leading icon. */

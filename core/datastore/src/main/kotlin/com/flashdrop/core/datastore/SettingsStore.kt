@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.flashdrop.core.model.AppSettings
+import com.flashdrop.core.model.ThemeMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -29,6 +30,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
             notificationsEnabled = p[NOTIFICATIONS] ?: true,
             autoAcceptTrusted = p[AUTO_ACCEPT] ?: false,
             hapticsEnabled = p[HAPTICS] ?: true,
+            themeMode = ThemeMode.entries.firstOrNull { it.name == p[THEME] } ?: ThemeMode.System,
         )
     }
 
@@ -48,6 +50,9 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     }
     suspend fun setHaptics(value: Boolean) {
         store.edit { it[HAPTICS] = value }
+    }
+    suspend fun setTheme(value: ThemeMode) {
+        store.edit { it[THEME] = value.name }
     }
 
     suspend fun setSaveLocation(treeUri: String?, label: String?) {
@@ -72,5 +77,6 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         val NOTIFICATIONS = booleanPreferencesKey("notifications")
         val AUTO_ACCEPT = booleanPreferencesKey("auto_accept_trusted")
         val HAPTICS = booleanPreferencesKey("haptics")
+        val THEME = stringPreferencesKey("theme")
     }
 }

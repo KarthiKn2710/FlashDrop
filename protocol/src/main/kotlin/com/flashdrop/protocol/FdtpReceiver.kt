@@ -2,11 +2,18 @@ package com.flashdrop.protocol
 
 import com.flashdrop.core.model.TransferStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /** Server/receiver side of an FDTP v1 session. */
 class FdtpReceiver(
@@ -29,6 +36,17 @@ class FdtpReceiver(
     private class OpenFile(val index: Int, val entry: FileEntry, val sink: FileSink, val digest: MessageDigest, var position: Long) {
         var committed = position
         var lastCommitAt = System.nanoTime()
+    }
+
+    /**
+     * A small file collected in memory. Creating, publishing and recording a file costs several
+     * provider and database calls; for small files that cost, not the network, sets the pace.
+     * Such files are therefore stored by a few background workers while the next ones arrive.
+     */
+    private class BufferedFile(val index: Int, val entry: FileEntry, val data: ByteArray, val weight: Long) {
+        val digest: MessageDigest = Hashing.sha256()
+        var position = 0
+        var ackedAt = 0
     }
 
     private suspend fun execute(scope: CoroutineScope, conn: FdtpConnection): TransferResult {
@@ -64,7 +82,8 @@ class FdtpReceiver(
             conn.send(FrameType.AUTH_RESULT, AuthResult(false, "Authentication failed"))
             throw PairingFailedException("Authentication failed", byPeer = false)
         }
-        val peer = PeerInfo(hello.deviceId.take(64), hello.displayName.take(64), link.peerFingerprint)
+        val token = if (hello.pairingToken.size <= MAX_TOKEN) hello.pairingToken else ByteArray(0)
+        val peer = PeerInfo(hello.deviceId.take(64), hello.displayName.take(64), link.peerFingerprint, token)
         val code = Pairing.shortCode(link.peerFingerprint, link.localFingerprint, auth.clientNonce, serverNonce)
         val confirmed = conn.awaitOrAbort(scope, "pairing confirmation") { callbacks.confirmPairing(peer, code) }
         conn.send(FrameType.AUTH_RESULT, AuthResult(confirmed, if (confirmed) "" else "Pairing declined"))
@@ -148,14 +167,74 @@ class FdtpReceiver(
         }
 
         var current: OpenFile? = null
+        var buffered: BufferedFile? = null
         var connectionBytes = 0L
         val ackBytes = chunkSize.toLong() * Fdtp.ACK_CHUNKS
 
-        fun open(index: Int, offset: Long): OpenFile {
+        // Small files: stored in the background (see BufferedFile). Finished workers add to these.
+        val stored = ConcurrentHashMap.newKeySet<Int>()
+        val unstored = ConcurrentHashMap.newKeySet<Int>()
+        val storing = HashSet<Int>()
+        val pendingBytes = MutableStateFlow(0L)
+        val workers = ArrayList<Job>()
+
+        fun isFinished(index: Int) = index in completed || index in failed || index in stored ||
+            index in unstored || index in storing
+
+        fun checkTarget(index: Int): FileEntry {
             val entry = entries.getOrNull(index)
-            if (entry == null || entry.isDirectory || index in completed || index in failed) {
+            if (entry == null || entry.isDirectory || isFinished(index)) {
                 throw ProtocolException(ErrorCode.INVALID_CHUNK, "Data for an unexpected file")
             }
+            return entry
+        }
+
+        /** Holds the file in memory when it is small and new; waits while too much is buffered. */
+        suspend fun buffer(index: Int, offset: Long): BufferedFile? {
+            val entry = checkTarget(index)
+            if (entry.fileSize > SMALL_FILE_MAX || offset != 0L || (resumeOffsets[index] ?: 0L) != 0L) return null
+            val weight = maxOf(entry.fileSize, MIN_WEIGHT)
+            pendingBytes.first { it == 0L || it + weight <= BUFFER_BUDGET }
+            pendingBytes.update { it + weight }
+            callbacks.onFileStarted(index, 0)
+            return BufferedFile(index, entry, ByteArray(entry.fileSize.toInt()), weight)
+        }
+
+        fun store(file: BufferedFile, sha256: ByteArray) {
+            storing.add(file.index)
+            workers.removeAll { it.isCompleted }
+            workers += scope.launch(STORAGE) {
+                try {
+                    var fileSink: FileSink? = null
+                    var done = false
+                    try {
+                        fileSink = sink.openFile(file.index, 0)
+                        if (file.data.isNotEmpty()) fileSink.write(file.data, 0, file.data.size)
+                        fileSink.complete(sha256)
+                        done = true
+                    } catch (e: IOException) {
+                        val error = storageError(e)
+                        conn.sendError(error)
+                        throw error
+                    } finally {
+                        if (!done) {
+                            try {
+                                fileSink?.close()
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                    stored.add(file.index)
+                    conn.send(FrameType.FILE_VERIFIED, FileVerified(file.entry.fileId, true))
+                    callbacks.onFileFinished(file.index, true)
+                } finally {
+                    pendingBytes.update { it - file.weight }
+                }
+            }
+        }
+
+        fun open(index: Int, offset: Long): OpenFile {
+            val entry = checkTarget(index)
             val expected = resumeOffsets[index] ?: 0L
             if (offset != expected) throw ProtocolException(ErrorCode.INVALID_CHUNK, "Unexpected file offset")
             val digest = Hashing.sha256()
@@ -181,6 +260,27 @@ class FdtpReceiver(
                         val index = readInt(frame.payload, 0)
                         val offset = readLong(frame.payload, 4)
                         val length = frame.length - Fdtp.CHUNK_HEADER
+                        val small = buffered ?: if (current == null) buffer(index, offset)?.also { buffered = it } else null
+                        if (small != null) {
+                            if (index != small.index || offset != small.position.toLong() || length > chunkSize ||
+                                offset + length > small.entry.fileSize
+                            ) {
+                                throw ProtocolException(ErrorCode.INVALID_CHUNK, "Chunk does not match the expected range")
+                            }
+                            System.arraycopy(frame.payload, Fdtp.CHUNK_HEADER, small.data, small.position, length)
+                            small.digest.update(frame.payload, Fdtp.CHUNK_HEADER, length)
+                            conn.recycle(frame)
+                            small.position += length
+                            connectionBytes += length
+                            callbacks.onBytes(index, small.position.toLong())
+                            // Copied out of the frame, so the sender may go on: with a small chunk
+                            // size, one such file can be larger than the sender's window.
+                            if (small.position - small.ackedAt >= ackBytes) {
+                                small.ackedAt = small.position
+                                conn.send(FrameType.CHUNK_ACK, ChunkAck(small.entry.fileId, 0, connectionBytes))
+                            }
+                            continue
+                        }
                         val file = current ?: open(index, offset).also { current = it }
                         if (index != file.index || offset != file.position || length > chunkSize ||
                             offset + length > file.entry.fileSize
@@ -218,6 +318,26 @@ class FdtpReceiver(
                         val index = indexById[end.fileId]
                             ?: throw ProtocolException(ErrorCode.INVALID_CHUNK, "FILE_END for an unknown file")
                         // Empty files and files whose data was fully committed earlier have no chunks.
+                        val small = buffered ?: if (current == null) buffer(index, resumeOffsets[index] ?: 0L) else null
+                        if (small != null) {
+                            buffered = null
+                            if (small.index != index) throw ProtocolException(ErrorCode.INVALID_CHUNK, "FILE_END for the wrong file")
+                            if (!end.aborted && small.position.toLong() != small.entry.fileSize) {
+                                throw ProtocolException(ErrorCode.INVALID_CHUNK, "File ended at the wrong size")
+                            }
+                            // The bytes are copied out: the sender may use its window again.
+                            conn.send(FrameType.CHUNK_ACK, ChunkAck(end.fileId, 0, connectionBytes))
+                            if (!end.aborted && MessageDigest.isEqual(small.digest.digest(), end.sha256)) {
+                                store(small, end.sha256)
+                            } else {
+                                // Nothing was written for it, so there is nothing to clean up.
+                                pendingBytes.update { it - small.weight }
+                                failed.add(index)
+                                conn.send(FrameType.FILE_VERIFIED, FileVerified(end.fileId, false))
+                                callbacks.onFileFinished(index, false)
+                            }
+                            continue
+                        }
                         val file = current ?: open(index, resumeOffsets[index] ?: 0L)
                         current = null
                         if (file.index != index) throw ProtocolException(ErrorCode.INVALID_CHUNK, "FILE_END for the wrong file")
@@ -255,6 +375,8 @@ class FdtpReceiver(
 
                     FrameType.TRANSFER_COMPLETE -> {
                         callbacks.onStatus(TransferStatus.Verifying)
+                        workers.joinAll()
+                        completed.addAll(stored)
                         conn.sendQuietly(FrameType.TRANSFER_COMPLETE, FdtpConnection.EMPTY)
                         val regular = entries.indices.filter { !entries[it].isDirectory }
                         return TransferResult(completed, regular.filter { it !in completed }.toSet())
@@ -280,4 +402,21 @@ class FdtpReceiver(
 
     private fun storageError(e: IOException): ProtocolException =
         ProtocolException(ErrorCode.STORAGE_ERROR, "Storage error: ${e.message ?: "write failed"}")
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private companion object {
+        const val MAX_TOKEN = 64
+
+        /** Files up to this size are collected in memory and stored in the background. */
+        const val SMALL_FILE_MAX = 4L shl 20
+
+        /** Memory held by small files waiting to be stored. */
+        const val BUFFER_BUDGET = 32L shl 20
+
+        /** Counted size of tiny files, which bounds how many can wait at once. */
+        const val MIN_WEIGHT = 16L shl 10
+
+        /** Parallel storage workers: providers serialise some work, so a few are enough. */
+        val STORAGE = Dispatchers.IO.limitedParallelism(4)
+    }
 }

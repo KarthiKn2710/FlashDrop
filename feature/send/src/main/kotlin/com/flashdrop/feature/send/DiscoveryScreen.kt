@@ -23,6 +23,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import com.flashdrop.core.model.Invite
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
@@ -32,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -132,19 +138,51 @@ class DiscoveryViewModel @Inject constructor(
 
     /** Parses "192.168.1.20:41234" and starts sending. Returns an error message, or null on success. */
     fun sendTo(address: String): String? {
+        if (address.trim().startsWith(Invite.PREFIX)) return sendToInvite(address)
         val host = address.substringBeforeLast(':', "").trim()
         val port = address.substringAfterLast(':', "").trim().toIntOrNull()
         if (host.isEmpty() || port == null || port !in 1..65535) return "Enter the address as shown on the other device, e.g. 192.168.1.20:41234"
         return if (sendSelection(discovery.manualDevice(host, port))) null else "Another transfer is already running"
     }
+
+    /** Starts sending to the device whose QR code was scanned. Returns an error message, or null. */
+    fun sendToInvite(text: String): String? {
+        val invite = Invite.parse(text) ?: return "That is not a FlashDrop QR code"
+        return if (sendSelection(invite.toDevice())) null else "Another transfer is already running"
+    }
 }
 
 @Composable
-fun DiscoveryScreen(onBack: () -> Unit, onStarted: () -> Unit, viewModel: DiscoveryViewModel = hiltViewModel()) {
+fun DiscoveryScreen(
+    onBack: () -> Unit,
+    onStarted: () -> Unit,
+    /** Name of the device picked in the system share sheet: sent to as soon as it is found. */
+    autoTarget: String? = null,
+    viewModel: DiscoveryViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var manualOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val haptics = rememberHaptics()
+    val scanContext = context
+    // Google's code scanner runs in Play services: no camera permission, no camera code here.
+    fun scanQr() {
+        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        GmsBarcodeScanning.getClient(scanContext, options).startScan()
+            .addOnSuccessListener { code ->
+                val error = viewModel.sendToInvite(code.rawValue.orEmpty())
+                if (error == null) {
+                    haptics.perform(Haptic.Confirm)
+                    onStarted()
+                } else {
+                    haptics.perform(Haptic.Reject)
+                    Toast.makeText(scanContext, error, Toast.LENGTH_LONG).show()
+                }
+            }
+            .addOnFailureListener {
+                Toast.makeText(scanContext, "The QR scanner is not available on this phone", Toast.LENGTH_LONG).show()
+            }
+    }
 
     TransferPermissionsEffect(onResult = viewModel::refresh)
     // A light tick whenever another device shows up.
@@ -160,6 +198,14 @@ fun DiscoveryScreen(onBack: () -> Unit, onStarted: () -> Unit, viewModel: Discov
         }
     }
 
+    var autoPending by rememberSaveable { mutableStateOf(autoTarget != null) }
+    LaunchedEffect(state.devices, autoPending) {
+        if (!autoPending) return@LaunchedEffect
+        val match = state.devices.firstOrNull { it.device.displayName == autoTarget } ?: return@LaunchedEffect
+        autoPending = false
+        start(match.device)
+    }
+
     FdScaffold(title = "Choose a device", onBack = onBack) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
@@ -168,6 +214,19 @@ fun DiscoveryScreen(onBack: () -> Unit, onStarted: () -> Unit, viewModel: Discov
         ) {
             item(key = "header") {
                 ScanHeader(state, Modifier.animateItem())
+            }
+
+            if (autoPending && autoTarget != null) {
+                item(key = "auto") {
+                    FdCard(Modifier.fillMaxWidth().animateItem()) {
+                        Text("Looking for $autoTarget", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Sending starts as soon as it is found. Open Receive on that device, or pick another one below.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FdColors.TextSecondary,
+                        )
+                    }
+                }
             }
 
             if (!state.networkAvailable) {
@@ -197,8 +256,9 @@ fun DiscoveryScreen(onBack: () -> Unit, onStarted: () -> Unit, viewModel: Discov
             }
 
             item(key = "manual") {
-                Column(Modifier.animateItem()) {
+                Column(Modifier.animateItem(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Spacer(Modifier.height(4.dp))
+                    SecondaryButton("Scan QR code", { scanQr() }, Modifier.fillMaxWidth(), icon = Icons.Rounded.QrCodeScanner)
                     SecondaryButton("Enter address manually", { manualOpen = true }, Modifier.fillMaxWidth(), icon = Icons.Rounded.Lan)
                 }
             }

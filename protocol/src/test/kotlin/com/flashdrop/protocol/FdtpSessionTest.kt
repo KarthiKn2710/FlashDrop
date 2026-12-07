@@ -134,7 +134,8 @@ class FdtpSessionTest {
         assertEquals(setOf(0), sent.failed)
         assertEquals(setOf(1), sent.completed)
         val sink = receiver.sink!!
-        assertTrue(0 in sink.discarded)
+        // A small file is checked in memory before anything is written; a larger one is discarded.
+        assertTrue(0 in sink.discarded || !sink.partial.containsKey(0))
         assertFalse(sink.finalized.containsKey(0))
         assertArrayEquals(files[1].data, sink.finalized[1])
     }

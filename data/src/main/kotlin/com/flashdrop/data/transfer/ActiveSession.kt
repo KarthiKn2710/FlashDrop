@@ -44,6 +44,10 @@ internal class ActiveSession(val direction: TransferDirection, @Volatile var ses
     @Volatile var peerDeviceId = ""
     @Volatile var peerFingerprint: ByteArray? = null
     @Volatile var trusted = false
+
+    /** Sending to a scanned QR code: the key the receiver must present, and its token. */
+    @Volatile var expectedFingerprint: ByteArray? = null
+    @Volatile var pairingToken: ByteArray = ByteArray(0)
     @Volatile var authenticated = false
 
     @Volatile var files: List<FileSlot> = emptyList()
