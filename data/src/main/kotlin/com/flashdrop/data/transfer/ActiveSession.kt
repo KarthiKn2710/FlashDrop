@@ -58,6 +58,9 @@ internal class ActiveSession(val direction: TransferDirection, @Volatile var ses
     @Volatile var currentIndex = -1
     val transferred = AtomicLong()
 
+    /** Bytes counted as done because a resumed file started past zero; they never travelled. */
+    private val skipped = AtomicLong()
+
     @Volatile var pairing: PendingPairing? = null
     @Volatile var incoming: IncomingRequest? = null
     @Volatile var approval: CompletableDeferred<Boolean>? = null
@@ -98,6 +101,7 @@ internal class ActiveSession(val direction: TransferDirection, @Volatile var ses
         }
         totalBytes = slots.sumOf { it.size }
         transferred.set(0)
+        skipped.set(0)
     }
 
     fun setFileBytes(index: Int, bytes: Long) {
@@ -105,6 +109,15 @@ internal class ActiveSession(val direction: TransferDirection, @Volatile var ses
         if (index !in 0 until array.length()) return
         val previous = array.getAndSet(index, bytes)
         transferred.addAndGet(bytes - previous)
+    }
+
+    /** A file starts at [offset]: bytes before it were already there and do not count as speed. */
+    fun startFileAt(index: Int, offset: Long) {
+        val array = fileBytes
+        if (index !in 0 until array.length()) return
+        val previous = array.getAndSet(index, offset)
+        transferred.addAndGet(offset - previous)
+        if (offset > previous) skipped.addAndGet(offset - previous)
     }
 
     fun setFileStatus(index: Int, status: FileStatus) {
@@ -138,7 +151,7 @@ internal class ActiveSession(val direction: TransferDirection, @Volatile var ses
             lastSampleAt = 0
             return
         }
-        val bytes = transferred.get()
+        val bytes = transferred.get() - skipped.get()
         if (baselineBytes < 0) baselineBytes = bytes
         if (lastSampleAt != 0L) activeMillis += now - lastSampleAt
         lastSampleAt = now
@@ -148,14 +161,14 @@ internal class ActiveSession(val direction: TransferDirection, @Volatile var ses
         val span = now - first[0]
         if (span >= 600) {
             speed = ((bytes - first[1]).coerceAtLeast(0) * 1000 / span)
-            eta = if (span >= ETA_MIN_SPAN_MS && speed > 0) (totalBytes - bytes).coerceAtLeast(0) / speed else null
+            eta = if (span >= ETA_MIN_SPAN_MS && speed > 0) (totalBytes - transferred.get()).coerceAtLeast(0) / speed else null
         }
     }
 
     fun averageSpeed(): Long {
         val millis = activeMillis
         if (millis < 200 || baselineBytes < 0) return 0
-        return (transferred.get() - baselineBytes).coerceAtLeast(0) * 1000 / millis
+        return (transferred.get() - skipped.get() - baselineBytes).coerceAtLeast(0) * 1000 / millis
     }
 
     fun snapshot(): TransferSnapshot {

@@ -216,7 +216,14 @@ fun HistoryDetailScreen(
                             listOf(
                                 "Files" to record.totalFiles.toString(),
                                 "Size" to Formatters.bytes(record.totalBytes),
-                                "Speed" to if (record.averageSpeed > 0) Formatters.speed(record.averageSpeed) else "—",
+                                // An unfinished transfer has no meaningful speed; show how far it got.
+                                if (record.status == TransferStatus.Interrupted || record.averageSpeed <= 0 && record.transferredBytes > 0 &&
+                                    record.transferredBytes < record.totalBytes
+                                ) {
+                                    "Done" to Formatters.bytes(record.transferredBytes)
+                                } else {
+                                    "Speed" to if (record.averageSpeed > 0) Formatters.speed(record.averageSpeed) else "—"
+                                },
                             ),
                         )
                         record.message?.let {

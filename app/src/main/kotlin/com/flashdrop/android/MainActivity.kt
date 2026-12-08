@@ -114,6 +114,10 @@ class MainActivity : ComponentActivity() {
         selection.clear()
         selection.addFiles(uris.map { it.toString() })
         shareTarget = DirectShare.targetOf(intent)
+        // Picking a device in the share sheet counts as using it, which keeps it ranked there.
+        intent.getStringExtra(androidx.core.content.pm.ShortcutManagerCompat.EXTRA_SHORTCUT_ID)?.let {
+            androidx.core.content.pm.ShortcutManagerCompat.reportShortcutUsed(this, it)
+        }
         shareRequest++
     }
 }

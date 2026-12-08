@@ -15,6 +15,7 @@ import com.flashdrop.connectivity.api.Advertisement
 import com.flashdrop.connectivity.api.ListenEvent
 import com.flashdrop.connectivity.api.TransferTransport
 import com.flashdrop.connectivity.api.TransportCapabilities
+import com.flashdrop.connectivity.tls.LocalNetwork
 import com.flashdrop.connectivity.tls.TlsEndpoint
 import com.flashdrop.core.model.RemoteDevice
 import com.flashdrop.core.model.TransportType
@@ -34,8 +35,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.NetworkInterface
-import java.net.SocketException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import javax.inject.Inject
@@ -275,35 +274,14 @@ class LanTransport @Inject constructor(
     }
 
     /** 0 = this device's own Wi-Fi/Ethernet subnet, 1 = other IPv4, 2 = Wi-Fi Direct group, 3 = IPv6. */
-    private fun rank(address: InetAddress, subnets: List<Pair<ByteArray, Int>>): Int = when {
+    private fun rank(address: InetAddress, subnets: List<LocalNetwork.Subnet>): Int = when {
         address !is Inet4Address -> 3
-        samePrefix(address.address, WIFI_DIRECT_SUBNET, 24) -> 2
-        subnets.any { (local, prefix) -> samePrefix(local, address.address, prefix) } -> 0
+        LocalNetwork.samePrefix(address.address, WIFI_DIRECT_SUBNET, 24) -> 2
+        subnets.any { it.contains(address) } -> 0
         else -> 1
     }
 
-    private fun localSubnets(): List<Pair<ByteArray, Int>> = try {
-        NetworkInterface.getNetworkInterfaces().asSequence()
-            .filter { it.isUp && !it.isLoopback && !it.name.startsWith("p2p") }
-            .flatMap { it.interfaceAddresses.asSequence() }
-            .filter { it.address is Inet4Address }
-            .map { it.address.address to it.networkPrefixLength.toInt() }
-            .toList()
-    } catch (e: SocketException) {
-        emptyList()
-    }
-
-    private fun samePrefix(a: ByteArray, b: ByteArray, prefix: Int): Boolean {
-        if (a.size != b.size || prefix <= 0) return false
-        var bits = prefix
-        for (i in a.indices) {
-            if (bits <= 0) return true
-            val mask = if (bits >= 8) 0xFF else (0xFF shl (8 - bits)) and 0xFF
-            if ((a[i].toInt() and mask) != (b[i].toInt() and mask)) return false
-            bits -= 8
-        }
-        return true
-    }
+    private fun localSubnets(): List<LocalNetwork.Subnet> = LocalNetwork.subnets(context)
 
     // ---- client --------------------------------------------------------------------------
 
@@ -356,16 +334,8 @@ class LanTransport @Inject constructor(
         }
     }.flowOn(Dispatchers.IO)
 
-    private fun localAddresses(): List<String> = try {
-        NetworkInterface.getNetworkInterfaces().asSequence()
-            .filter { it.isUp && !it.isLoopback && !it.name.startsWith("p2p") }
-            .flatMap { it.inetAddresses.asSequence() }
-            .filterIsInstance<Inet4Address>()
-            .mapNotNull { it.hostAddress }
-            .toList()
-    } catch (e: SocketException) {
-        emptyList()
-    }
+    /** Only addresses a nearby phone can reach: no mobile data, VPN or Wi-Fi Direct interfaces. */
+    private fun localAddresses(): List<String> = LocalNetwork.addresses(context)
 
     private companion object {
         const val TAG = "FlashDropDiscovery"

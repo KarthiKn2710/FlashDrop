@@ -133,7 +133,9 @@ fun FileProgressRow(file: FileTransferState, modifier: Modifier = Modifier, acti
     val spoken = when (file.status) {
         FileStatus.Transferring ->
             if (file.size > 0) "${file.relativePath}, ${(file.completedBytes * 100 / file.size)} percent" else file.relativePath
-        FileStatus.Pending -> "${file.relativePath}, waiting"
+        FileStatus.Pending ->
+            if (file.completedBytes > 0) "${file.relativePath}, ${Formatters.bytes(file.completedBytes)} of ${Formatters.bytes(file.size)}"
+            else "${file.relativePath}, waiting"
         FileStatus.Verifying -> "${file.relativePath}, verifying"
         FileStatus.Completed -> "${file.relativePath}, ${Formatters.bytes(file.size)}, verified"
         FileStatus.Failed -> "${file.relativePath}, failed"
@@ -156,7 +158,9 @@ fun FileProgressRow(file: FileTransferState, modifier: Modifier = Modifier, acti
             } else {
                 Text(
                     when (file.status) {
-                        FileStatus.Pending -> "Waiting · ${Formatters.bytes(file.size)}"
+                        FileStatus.Pending ->
+                            if (file.completedBytes > 0) "${Formatters.bytes(file.completedBytes)} of ${Formatters.bytes(file.size)}"
+                            else "Waiting · ${Formatters.bytes(file.size)}"
                         FileStatus.Verifying -> "Verifying"
                         FileStatus.Completed -> "${Formatters.bytes(file.size)} · Verified"
                         FileStatus.Failed -> "Failed"

@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.net.wifi.WpsInfo
 import android.net.wifi.p2p.WifiP2pConfig
+import android.net.wifi.p2p.WifiP2pGroup
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceInfo
@@ -22,6 +23,7 @@ import com.flashdrop.connectivity.api.Advertisement
 import com.flashdrop.connectivity.api.ListenEvent
 import com.flashdrop.connectivity.api.TransferTransport
 import com.flashdrop.connectivity.api.TransportCapabilities
+import com.flashdrop.connectivity.tls.LocalNetwork
 import com.flashdrop.connectivity.tls.TlsEndpoint
 import com.flashdrop.core.model.RemoteDevice
 import com.flashdrop.core.model.TransportType
@@ -44,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -104,8 +107,27 @@ class WifiDirectTransport @Inject constructor(
                 if (id in ownIds) return@setDnsSdResponseListeners
                 // Unauthenticated, display-only name; identity is established by pairing.
                 val name = txt[TXT_NAME]?.take(64)?.ifBlank { null } ?: "FlashDrop device"
+                // A receiver on this phone's own Wi-Fi is reached through the router: no group to
+                // join, so no prompt, and the radio stays on its network. Its TLS port listens
+                // on every interface. Local discovery can miss such a receiver while it runs a
+                // group, which is why the address is repeated here.
+                // Testing aid: "adb shell setprop log.tag.FdForceWifiDirect DEBUG" ignores the shortcut.
+                val forceDirect = Log.isLoggable(FORCE_DIRECT_TAG, Log.DEBUG)
+                val lanHost = txt[TXT_ADDRESSES].orEmpty().split(',').map { it.trim() }.take(MAX_ADDRESSES)
+                    .firstOrNull { !forceDirect && it.isNotEmpty() && LocalNetwork.isOnLocalSubnet(context, it) }
+                val device = if (lanHost != null) {
+                    RemoteDevice(id, name, TransportType.LAN, lanHost, port, major)
+                } else {
+                    val group = txt[TXT_GROUP]?.takeIf { it.startsWith("DIRECT-") && it.length <= 32 }.orEmpty()
+                    val key = txt[TXT_KEY]?.takeIf { it.length in 8..63 }.orEmpty()
+                    RemoteDevice(
+                        id, name, TransportType.WIFI_DIRECT, source.deviceAddress, port, major,
+                        groupName = if (key.isEmpty()) "" else group,
+                        groupPassphrase = if (group.isEmpty()) "" else key,
+                    )
+                }
                 synchronized(found) {
-                    found[source.deviceAddress] = RemoteDevice(id, name, TransportType.WIFI_DIRECT, source.deviceAddress, port, major)
+                    found[source.deviceAddress] = device
                     trySend(found.values.toList())
                 }
             },
@@ -113,6 +135,7 @@ class WifiDirectTransport @Inject constructor(
         val request = WifiP2pDnsSdServiceRequest.newInstance()
         trySend(emptyList())
         launch {
+            removeStaleGroup(manager, channel)
             await { manager.addServiceRequest(channel, request, it) }
             // A service search only runs for a limited time, so it is restarted periodically.
             while (isActive) {
@@ -138,19 +161,26 @@ class WifiDirectTransport @Inject constructor(
             delay(500)
         }
 
-        val config = WifiP2pConfig().apply {
+        // With the group's name and passphrase the phone joins like any Wi-Fi network and the
+        // receiver is not asked anything. Without them (an older FlashDrop) the receiver's system
+        // shows a "connect" prompt that someone has to accept there.
+        val credentialed = credentialConfig(device)
+        val config = credentialed ?: WifiP2pConfig().apply {
             deviceAddress = device.host
             wps.setup = WpsInfo.PBC
             groupOwnerIntent = 0 // the receiver owns the group, so its address is always known
         }
-        val info = withTimeoutOrNull(JOIN_TIMEOUT_MS) {
+        val info = withTimeoutOrNull(if (credentialed != null) CREDENTIAL_JOIN_TIMEOUT_MS else JOIN_TIMEOUT_MS) {
             groupUpdates(manager, channel) {
                 val failure = await { manager.connect(channel, config, it) }
                 if (failure != null) throw IOException("Wi-Fi Direct connection failed (${reason(failure)})")
             }.first { it.groupFormed }
         } ?: run {
             manager.cancelConnect(channel, null)
-            throw IOException("The other device did not accept the Wi-Fi Direct connection")
+            throw IOException(
+                if (credentialed != null) "Could not join the other device's Wi-Fi Direct group"
+                else "The other device did not accept the Wi-Fi Direct connection",
+            )
         }
 
         val owner = info.groupOwnerAddress?.hostAddress
@@ -174,6 +204,21 @@ class WifiDirectTransport @Inject constructor(
         throw last ?: IOException("Wi-Fi Direct connection failed")
     }
 
+    private fun credentialConfig(device: RemoteDevice): WifiP2pConfig? {
+        if (device.groupName.isEmpty() || device.groupPassphrase.isEmpty()) return null
+        return try {
+            WifiP2pConfig.Builder()
+                .setNetworkName(device.groupName)
+                .setPassphrase(device.groupPassphrase)
+                // No device address: some supplicants treat it as the group's BSSID, which differs
+                // from the owner's device address, and then never find the network.
+                .build()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Unusable Wi-Fi Direct credentials: ${e.message}")
+            null
+        }
+    }
+
     /** Closing the session's link also leaves the Wi-Fi Direct group. */
     private class GroupLink(private val link: FdtpLink, private val leave: () -> Unit) : FdtpLink by link {
         override fun close() {
@@ -193,38 +238,41 @@ class WifiDirectTransport @Inject constructor(
         val server = tls.openServer()
         val port = server.localPort
 
-        val service = WifiP2pDnsSdServiceInfo.newInstance(
-            "FlashDrop-${advertisement.ephemeralId}",
-            SERVICE_TYPE,
-            mapOf(
-                TXT_VERSION to PROTOCOL_MAJOR.toString(),
-                TXT_ID to advertisement.ephemeralId,
-                TXT_NAME to advertisement.displayName.take(40),
-                TXT_PORT to port.toString(),
-            ),
-        )
         ownIds.add(advertisement.ephemeralId)
+        listening.incrementAndGet()
+        var service: WifiP2pDnsSdServiceInfo? = null
 
         launch {
-            await { manager.clearLocalServices(channel, it) }
-            val serviceFailure = await { manager.addLocalService(channel, service, it) }
-            if (serviceFailure != null) Log.w(TAG, "Could not advertise over Wi-Fi Direct: ${reason(serviceFailure)}")
-
             // Let the local-network announcements go out first: creating a group can briefly
             // move the Wi-Fi radio, and a lost announcement delays senders on that network.
             delay(GROUP_START_DELAY_MS)
             // Own the group up front: senders can then join without role negotiation.
-            var groupFailure = await { manager.createGroup(channel, it) }
-            if (groupFailure == WifiP2pManager.BUSY) {
-                await { manager.removeGroup(channel, it) }
-                delay(500)
-                groupFailure = await { manager.createGroup(channel, it) }
+            val group = startGroup(manager, channel)
+
+            // Advertised after the group exists, since the record carries its name and passphrase
+            // (a random one per Receive screen). Anyone nearby could read them, which gives no
+            // more than being on the same Wi-Fi: every connection still needs the pairing code.
+            val txt = linkedMapOf(
+                TXT_VERSION to PROTOCOL_MAJOR.toString(),
+                TXT_ID to advertisement.ephemeralId,
+                TXT_NAME to advertisement.displayName.take(40),
+                TXT_PORT to port.toString(),
+            )
+            LocalNetwork.addresses(context).take(MAX_ADDRESSES).takeIf { it.isNotEmpty() }
+                ?.let { txt[TXT_ADDRESSES] = it.joinToString(",") }
+            if (group != null && group.name.isNotEmpty() && group.passphrase.isNotEmpty()) {
+                txt[TXT_GROUP] = group.name
+                txt[TXT_KEY] = group.passphrase
             }
-            if (groupFailure != null) Log.w(TAG, "Could not create a Wi-Fi Direct group: ${reason(groupFailure)}")
+            val info = WifiP2pDnsSdServiceInfo.newInstance("FlashDrop-${advertisement.ephemeralId}", SERVICE_TYPE, txt)
+            service = info
+            await { manager.clearLocalServices(channel, it) }
+            val serviceFailure = await { manager.addLocalService(channel, info, it) }
+            if (serviceFailure != null) Log.w(TAG, "Could not advertise over Wi-Fi Direct: ${reason(serviceFailure)}")
             trySend(ListenEvent.Started(TransportType.WIFI_DIRECT, emptyList(), port))
 
             // Without a group the device only answers service searches while it is itself scanning.
-            while (isActive && groupFailure != null) {
+            while (isActive && group == null) {
                 await { manager.discoverPeers(channel, it) }
                 delay(LISTEN_REFRESH_MS)
             }
@@ -235,7 +283,8 @@ class WifiDirectTransport @Inject constructor(
 
         awaitClose {
             ownIds.remove(advertisement.ephemeralId)
-            manager.removeLocalService(channel, service, null)
+            listening.decrementAndGet()
+            service?.let { manager.removeLocalService(channel, it, null) }
             manager.stopPeerDiscovery(channel, null)
             manager.removeGroup(channel, null)
             try {
@@ -244,6 +293,98 @@ class WifiDirectTransport @Inject constructor(
             }
         }
     }.flowOn(Dispatchers.Main)
+
+    private class Group(val name: String, val passphrase: String)
+
+    /** Receive screens open in this process; their group must not be removed. */
+    private val listening = java.util.concurrent.atomic.AtomicInteger()
+
+    /**
+     * A FlashDrop group that outlived its Receive screen (the app was killed while receiving)
+     * keeps this phone's radio busy as a group owner, and service searches then find nothing.
+     */
+    private suspend fun removeStaleGroup(manager: WifiP2pManager, channel: WifiP2pManager.Channel) {
+        if (listening.get() > 0) return
+        val group = currentGroup(manager, channel) ?: return
+        if (group.isGroupOwner && group.networkName.orEmpty().endsWith(GROUP_SUFFIX)) {
+            Log.i(TAG, "Removing a leftover Wi-Fi Direct group")
+            await { manager.removeGroup(channel, it) }
+        }
+    }
+
+    /**
+     * Creates the group this device owns. Preferred: a known name and passphrase, so senders can
+     * join without a prompt, on the Wi-Fi channel already in use so the radio does not have to
+     * switch between two channels. Each step falls back to a less specific one. Returns null when
+     * no group could be created.
+     */
+    private suspend fun startGroup(manager: WifiP2pManager, channel: WifiP2pManager.Channel): Group? {
+        val name = "DIRECT-" + randomText(2, ALPHANUMERIC) + GROUP_SUFFIX
+        val passphrase = randomText(16, ALPHANUMERIC)
+        val frequency = stationFrequency()
+        val attempts = buildList<WifiP2pConfig?> {
+            if (frequency > 0) groupConfig(name, passphrase, frequency)?.let(::add)
+            groupConfig(name, passphrase, 0)?.let(::add)
+            add(null) // the platform picks a name, passphrase and channel
+        }
+        for (config in attempts) {
+            var failure = createGroup(manager, channel, config)
+            if (failure == WifiP2pManager.BUSY) {
+                await { manager.removeGroup(channel, it) }
+                delay(500)
+                failure = createGroup(manager, channel, config)
+            }
+            if (failure == null) {
+                val info = groupInfo(manager, channel)
+                return Group(info?.networkName.orEmpty(), info?.passphrase.orEmpty())
+            }
+            Log.w(TAG, "Could not create a Wi-Fi Direct group (${if (config == null) "default" else "configured"}): ${reason(failure)}")
+        }
+        return null
+    }
+
+    private fun groupConfig(name: String, passphrase: String, frequency: Int): WifiP2pConfig? = try {
+        WifiP2pConfig.Builder()
+            .setNetworkName(name)
+            .setPassphrase(passphrase)
+            .enablePersistentMode(false)
+            .apply { if (frequency > 0) setGroupOperatingFrequency(frequency) }
+            .build()
+    } catch (e: RuntimeException) {
+        null
+    }
+
+    private suspend fun createGroup(manager: WifiP2pManager, channel: WifiP2pManager.Channel, config: WifiP2pConfig?): Int? =
+        if (config == null) await { manager.createGroup(channel, it) } else await { manager.createGroup(channel, config, it) }
+
+    /** The group as the platform reports it; it can take a moment to appear after creation. */
+    private suspend fun groupInfo(manager: WifiP2pManager, channel: WifiP2pManager.Channel): WifiP2pGroup? {
+        repeat(10) {
+            val group = currentGroup(manager, channel)
+            if (group != null && group.isGroupOwner) return group
+            delay(300)
+        }
+        return null
+    }
+
+    private suspend fun currentGroup(manager: WifiP2pManager, channel: WifiP2pManager.Channel): WifiP2pGroup? =
+        withTimeoutOrNull(2_000) {
+            suspendCancellableCoroutine<WifiP2pGroup?> { cont ->
+                manager.requestGroupInfo(channel) { g -> if (cont.isActive) cont.resume(g) }
+            }
+        }
+
+    @Suppress("DEPRECATION") // connectionInfo is still the only way to read the current frequency
+    private fun stationFrequency(): Int = try {
+        context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.frequency ?: 0
+    } catch (e: RuntimeException) {
+        0
+    }.takeIf { it > 0 } ?: 0
+
+    private fun randomText(length: Int, alphabet: String): String {
+        val random = SecureRandom()
+        return String(CharArray(length) { alphabet[random.nextInt(alphabet.length)] })
+    }
 
     // ---- helpers -------------------------------------------------------------------------
 
@@ -302,6 +443,14 @@ class WifiDirectTransport @Inject constructor(
         const val TXT_ID = "id"
         const val TXT_NAME = "n"
         const val TXT_PORT = "p"
+        const val GROUP_SUFFIX = "-FlashDrop"
+        const val FORCE_DIRECT_TAG = "FdForceWifiDirect"
+        const val TXT_ADDRESSES = "a"
+        const val TXT_GROUP = "s"
+        const val TXT_KEY = "k"
+        const val MAX_ADDRESSES = 3
+        const val ALPHANUMERIC = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        const val CREDENTIAL_JOIN_TIMEOUT_MS = 30_000L
         const val DISCOVERY_REFRESH_MS = 15_000L
         const val LISTEN_REFRESH_MS = 30_000L
         const val JOIN_TIMEOUT_MS = 60_000L

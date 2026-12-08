@@ -344,7 +344,8 @@ class TransferManager @Inject constructor(
             if (row.direction != TransferDirection.SEND.name || row.status != TransferStatus.Interrupted.name ||
                 row.remoteFingerprint.isBlank()
             ) return@launch
-            val slots = dao.filesOf(sessionId).map {
+            val rows = dao.filesOf(sessionId)
+            val slots = rows.map {
                 FileSlot(it.fileId, it.fileName, it.relativePath, it.fileSize, it.mimeType, it.isDirectory, it.sourceUri)
             }
             val transport = TransportType.entries.firstOrNull { it.name == row.transport } ?: TransportType.LAN
@@ -362,6 +363,12 @@ class TransferManager @Inject constructor(
                     it.started = true
                     it.persisted = true
                     it.assignFiles(slots)
+                    // Show what already arrived instead of starting the bar from zero; the
+                    // receiver's checkpoints decide what is actually sent again.
+                    rows.forEachIndexed { index, row ->
+                        it.setFileBytes(index, row.completedBytes.coerceIn(0L, row.fileSize))
+                        if (row.status == FileStatus.Completed.name) it.setFileStatus(index, FileStatus.Completed)
+                    }
                     active = it
                 }
             }
@@ -411,8 +418,11 @@ class TransferManager @Inject constructor(
             flows.merge().mapNotNull { candidates ->
                 var match: FdtpLink? = null
                 for (candidate in candidates) {
-                    // Joining a Wi-Fi Direct group prompts its owner, so never probe strangers there.
-                    if (candidate.transport == TransportType.WIFI_DIRECT && candidate.host != device?.host) continue
+                    // Joining a Wi-Fi Direct group leaves this phone's Wi-Fi, and without credentials
+                    // it prompts the owner: only join the device this transfer was going to.
+                    if (candidate.transport == TransportType.WIFI_DIRECT && candidate.host != device?.host &&
+                        (candidate.groupName.isEmpty() || candidate.displayName != s.peerName)
+                    ) continue
                     if (!tried.add("${candidate.transport}/${candidate.host}/${candidate.port}")) continue
                     val link = try {
                         transports.first { it.type == candidate.transport }.connect(candidate)
@@ -468,10 +478,12 @@ class TransferManager @Inject constructor(
             attempt++
             if (attempt > MAX_RECONNECT_ATTEMPTS) {
                 s.canRetry = true
+                persistSentFiles(s)
                 // Kept resumable in History, also after FlashDrop is closed.
                 end(s, TransferStatus.Failed, "Connection lost", persistAs = TransferStatus.Interrupted)
                 return false
             }
+            persistSentFiles(s)
             setStatus(s, TransferStatus.Interrupted, "Connection lost. Reconnecting…")
             delay(RECONNECT_BASE_DELAY_MS shl (attempt - 1))
             return true
@@ -480,8 +492,15 @@ class TransferManager @Inject constructor(
         while (true) {
             bytesBefore = s.transferred.get()
             try {
-                val looking = if (s.device == null) "Looking for ${s.peerName}. Open Receive on that device." else null
-                setStatus(s, if (s.started) TransferStatus.Reconnecting else TransferStatus.Connecting, looking)
+                val target = s.device
+                val hint = when {
+                    target == null -> "Looking for ${s.peerName}. Open Receive on that device."
+                    // An older receiver advertises no group credentials: its system asks first.
+                    target.transport == TransportType.WIFI_DIRECT && target.groupName.isEmpty() ->
+                        "If ${s.peerName.ifBlank { "the other device" }} asks to connect, tap Connect there."
+                    else -> null
+                }
+                setStatus(s, if (s.started) TransferStatus.Reconnecting else TransferStatus.Connecting, hint)
                 val link = openLink(s)
                 val engine = FdtpSender(
                     link, local, s.sessionId, entries, resume = s.started, SendCallbacks(s), s.control,
@@ -588,7 +607,7 @@ class TransferManager @Inject constructor(
         }
 
         fun onFileStarted(index: Int, offset: Long) {
-            s.setFileBytes(index, offset)
+            s.startFileAt(index, offset)
             s.setFileStatus(index, FileStatus.Transferring)
         }
 
@@ -791,21 +810,24 @@ class TransferManager @Inject constructor(
         if (s.direction == TransferDirection.RECEIVE && status.isTerminal && stopWhenIdle) stopReceiving()
     }
 
+    /** Receive-side rows are maintained by the sink; mirror the progress of sent files. */
+    private fun persistSentFiles(s: ActiveSession) {
+        if (s.direction != TransferDirection.SEND || !s.persisted) return
+        try {
+            database.runInTransaction {
+                s.files.forEachIndexed { i, slot ->
+                    if (!slot.isDirectory) dao.updateFileProgress(s.sessionId, slot.fileId, s.fileBytes(i), s.fileStatus(i).name)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not persist file results", e)
+        }
+    }
+
     private fun finish(s: ActiveSession, result: TransferResult) {
         for (i in result.completed) s.setFileStatus(i, FileStatus.Completed)
         for (i in result.failed) s.setFileStatus(i, FileStatus.Failed)
-        if (s.direction == TransferDirection.SEND && s.persisted) {
-            // Receive-side rows are maintained by the sink; mirror the outcome for sent files.
-            try {
-                database.runInTransaction {
-                    s.files.forEachIndexed { i, slot ->
-                        if (!slot.isDirectory) dao.updateFileProgress(s.sessionId, slot.fileId, s.fileBytes(i), s.fileStatus(i).name)
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Could not persist file results", e)
-            }
-        }
+        persistSentFiles(s)
         val failed = result.failed.size
         when {
             failed == 0 -> end(s, TransferStatus.Completed, null)

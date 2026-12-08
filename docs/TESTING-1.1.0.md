@@ -3,61 +3,87 @@
 Use two real phones: **A** sends, **B** receives. Install `FlashDrop-1.1.0.apk` on both. It installs over 1.0.x as an update.
 Mark each line `[x]` when it passes, and note anything odd next to it.
 
-Legend: ✅ already verified on the emulator · 📱 needs real phones
+Legend: ✅ already verified on the emulator · 📱 needs real phones · ❌ failed on real phones
+
+**Real-phone run, 8 Dec 2026:** A = Pixel 8a (Android 17), B = POCO F1 (Android 13), both on the same Wi-Fi router,
+driven over USB with adb. Results are recorded on each line below; the bugs found are listed at the end.
 
 ## 0. Update and setup
-- [ ] 📱 The update installs over 1.0.3 on both phones. History and trusted devices are kept.
-- [ ] 📱 First launch on Android 13 or newer asks for Nearby devices and Notifications, and both can be allowed.
+- [x] 📱 The update installs over 1.0.3 on both phones. History and trusted devices are kept. *(both on 1.1.0 / versionCode 5; earlier history and both trusted devices still listed)*
+- [ ] 📱 First launch on Android 13 or newer asks for Nearby devices and Notifications, and both can be allowed. *(not checked: app was already set up)*
 
 ## 1. Many small files (new: background saving and read-ahead)
-- [ ] ✅ Emulator: 300 files of 2–13 KB arrived in 3 s, all identical to the originals.
-- [ ] 📱 Send a folder of 500 or more photos (A → B). Note the time: ______ s
-- [ ] 📱 Compare with 1.0.3 on the same folder if you still have it: ______ s
-- [ ] 📱 Every file opens on B. The count in `Download/FlashDrop/<folder>` matches A.
-- [ ] 📱 Mixed folder (photos, a few videos over 50 MB, documents): all files arrive and are verified.
-- [ ] 📱 Turn off Wi-Fi on B halfway through a big folder, turn it back on, and resume. The transfer finishes with no missing or duplicate files.
-- [ ] 📱 Same with a custom save folder (Settings → Save location → pick a folder) instead of Download.
+- [x] ✅ Emulator: 300 files of 2–13 KB arrived in 3 s, all identical to the originals.
+- [x] 📱 Send a folder of 500 or more files (A → B). Time: **35 s** for 600 files of 5–254 KB (75.7 MB), 2.1 MB/s. All 600 identical (md5).
+- [x] 📱 Reverse (B → A, by typed address): **22 s**, 3.4 MB/s, twice. All 600 identical (md5).
+- [ ] 📱 Compare with 1.0.3 on the same folder: ______ s *(1.0.3 not installed)*
+- [x] 📱 Every file arrives. The count in `Download/FlashDrop/small600` matches A (600).
+- [ ] 📱 Mixed folder (photos, a few videos over 50 MB, documents).
+- [ ] 📱 Turn off Wi-Fi on B halfway through a big folder, turn it back on, and resume.
+- [ ] 📱 Same with a custom save folder.
+- ⚠️ Small files are slow on real phones: 17–27 files/s, while one big file reaches 12–14 MB/s over the same link (≈ 40–60 ms of overhead per file).
 
 ## 2. QR code connect (new)
-- [ ] ✅ Emulator: Receive shows a QR code. Sending with its link skipped the pairing code on both sides.
-- [ ] ✅ Emulator: Scan QR code opens Google's scanner (debug and release builds).
-- [ ] 📱 Both phones on the same Wi-Fi: on B, Receive. On A, Send → pick files → **Scan QR code** → scan B's screen.
-  - [ ] No pairing code is shown on either phone.
+- [x] ✅ Emulator: Receive shows a QR code. Sending with its link skipped the pairing code on both sides.
+- [x] ✅ Emulator: Scan QR code opens Google's scanner (debug and release builds).
+- [x] 📱 Receive shows the QR code on both phones, readable in light (Pixel) and dark (POCO) theme.
+- [ ] 📱 Scan B's QR code with A's camera. *(needs a person: one phone's camera pointed at the other)*
+  - [ ] No pairing code is shown on either phone. *(both phones already trust each other, so test with a fresh pair or after removing the trusted device)*
   - [ ] B still asks to **Accept** the files.
   - [ ] The transfer finishes.
-- [ ] 📱 Scan a QR code that isn't from FlashDrop (any website QR code): "That is not a FlashDrop QR code".
-- [ ] 📱 On B, leave Receive and open it again, then scan the **old** QR code (a photo of it) from A: it must not connect without a pairing code.
-- [ ] 📱 QR code readable in both light and dark theme, and at maximum screen brightness or lower.
-- [ ] 📱 Phones **not** on the same Wi-Fi: no QR code on Receive (QR needs a shared network). Normal discovery over Wi-Fi Direct still works.
+- [ ] 📱 Scan a QR code that isn't from FlashDrop: "That is not a FlashDrop QR code".
+- [ ] 📱 Leave Receive and reopen it, then scan the **old** QR code: it must not connect without a pairing code.
+- [ ] 📱 Phones **not** on the same Wi-Fi: no QR code on Receive.
+- ⚠️ The Pixel's Receive screen and QR code also list its mobile-network address (100.84.x.x), which other phones can never reach.
 
 ## 3. Direct Share (new)
-- [ ] ✅ Emulator: after a send, "Send to <device>" appears in the share sheet. Tapping it opened FlashDrop, found the device and sent.
-- [ ] 📱 After one completed send from A to B, open Gallery on A → share a photo. **B appears** as a FlashDrop target in the share sheet's top row.
-- [ ] 📱 Tap it while B is on Receive: sending starts without picking a device.
-- [ ] 📱 Tap it while B is **not** receiving: "Looking for B" is shown. Open Receive on B and sending starts by itself.
-- [ ] 📱 Long-press the FlashDrop icon on A's home screen: recent devices appear there too (tapping opens the app).
+- [x] ✅ Emulator: after a send, "Send to <device>" appears in the share sheet and sends.
+- [x] 📱 After sends, the share shortcuts exist on A (`send-to:POCO F1` and two older devices).
+- [ ] ❌ 📱 On A (Pixel, Files → Share), **POCO F1 does not appear** in the share sheet's direct row: it is filled by other apps' contacts, and FlashDrop only shows as an app.
+- [ ] 📱 Tap it while B is on Receive / not receiving. *(blocked by the line above)*
+- [ ] 📱 Long-press the FlashDrop icon on A's home screen: recent devices appear.
 
 ## 4. Light theme (new)
-- [ ] ✅ Emulator: Settings → Appearance switches between Same as phone, Dark and Light instantly. Status bar icons follow.
-- [ ] 📱 "Same as phone": switch the phone's dark mode on and off and FlashDrop follows.
-- [ ] 📱 In Light, walk every screen: Home, Send, Choose a device, pairing code, incoming request, transfer, summary, History, History detail, Settings. All text is readable, with no white-on-white or invisible icons.
-- [ ] 📱 Notifications and the system share sheet still look normal.
-- [ ] 📱 Launch the app cold in Light: no dark flash before the first screen.
+- [x] ✅ Emulator: Settings → Appearance switches between Same as phone, Dark and Light instantly.
+- [x] 📱 "Same as phone" follows the system: Light on the Pixel (system light), Dark on the POCO (system dark).
+- [x] 📱 Light, walked on the Pixel: Home, Send (empty and 600 items), Choose a device, Receive with QR code, Summary, Settings, History, Transfer details. All text readable, no invisible icons.
+- [ ] 📱 Incoming request and transfer screens in Light. *(not seen: the Pixel auto-accepts from trusted devices)*
+- [ ] 📱 Switch the phone's dark mode on and off with the app open.
+- [ ] 📱 Launch cold in Light: no dark flash.
 
 ## 5. Regression checks (from 1.0.x)
-- [ ] 📱 Large single file (2 GB or more) A → B. Speed: ______ MB/s
-- [ ] 📱 Same file with B's screen off for the whole transfer. Speed: ______ MB/s (1.0.3 fix, still unverified)
-- [ ] 📱 Notification **Pause**, then **Resume**, during a send (still unverified)
-- [ ] 📱 Notification **Accept** and **Decline** on an incoming request
-- [ ] 📱 Kill FlashDrop on A mid-send. History → **Resume** finishes it without a pairing code.
-- [ ] 📱 Share from Files and from Gallery (several photos at once)
+- [x] 📱 Large single file, 2 GB, A → B over the router: **12.3 MB/s**, 2 min 46 s, verified. (B on 2.4 GHz, 144 Mbps link)
+- [x] 📱 Same file with B's screen off the whole time: **12.7 MB/s**, 2 min 41 s, verified. (1.0.3 fix confirmed)
+- [x] 📱 Same file over **Wi-Fi Direct**: **58.4 MB/s**, 35 s, verified (after the system dialog was accepted, see bug 2).
+- [x] 📱 Notification **Pause**, then **Resume**, during a send: B shows "Paused by the other device" and stops; Resume continues.
+- [x] 📱 Notification **Accept** on an incoming request (B).
+- [ ] 📱 Notification **Decline**.
+- [ ] ❌ 📱 Kill FlashDrop on A mid-send. History → **Resume**: kept "Looking for POCO F1" and failed after 109 s (bug 1). It also showed "0 B of 2.0 GB" although 828 MB had arrived.
+- [ ] 📱 Share from Gallery (several photos at once)
 - [ ] 📱 Photo picker multi-select (Send → Photos)
 - [ ] 📱 Open and share a received file from the summary and from History
-- [ ] 📱 Wi-Fi Direct: phones on different networks, or one with no Wi-Fi network at all, still find each other and transfer
+- [ ] ❌ 📱 Wi-Fi Direct: works only if the receiver taps an Android system dialog nobody asks them to tap (bug 2). Different-network test still to do.
 - [ ] 📱 Haptic feedback switch on and off
 
-## Notes
-Phone models / Android versions: A ______________ B ______________
+## Bugs found on real phones
+1. **A receiver running its Wi-Fi Direct group is not found over Wi-Fi.** POCO → Pixel never found the Pixel over the router while the Pixel had a Wi-Fi Direct group up; later, Pixel → POCO had the same problem once the POCO had a group up. Only the Wi-Fi Direct entry is listed, so sends go through bug 2, and History → Resume cannot find the receiver at all. Workaround: Enter address manually.
+2. **Wi-Fi Direct join waits on a hidden system dialog.** Joining the receiver's group makes Android show "Device connection – <name> wants to connect – Cancel / Connect" on the **receiver**. FlashDrop does not tell the user to tap Connect, and the sender gives up after ~18 s with "Could not connect".
+3. **Small files are slow on real phones** (17–27 files/s; see section 1).
+4. **Direct Share target is ranked out** of the share sheet on a phone with many messaging contacts (see section 3).
+5. Minor: Resume shows "0 B of 2.0 GB" instead of the bytes already received; the interrupted Transfer details list the file as "Waiting" with speed "—"; the receiver's mobile-network address is listed on Receive and in the QR code.
+6. Minor: on the Pixel (Android 17), FlashDrop's progress and incoming-request notifications sit collapsed in the Silent section, so they are easy to miss.
 
-Problems found:
--
+## Fixed in 1.1.1 (re-tested on both phones, 8 Dec 2026)
+1. The receiver's Wi-Fi Direct advertisement now also carries its Wi-Fi address. A sender on the same Wi-Fi connects through the router (Wi-Fi Direct search finds it in ~10 s even when local discovery does not). Checked both directions. A FlashDrop group left behind by a killed Receive screen is now removed before searching; such a leftover group was why the POCO's search found nothing.
+2. The receiver creates its group with a known name and a random passphrase (on the Wi-Fi channel it already uses) and advertises them; the sender joins with them, so no "Device connection" dialog appears. Checked both directions: pairing starts ~6 s after tapping. An older FlashDrop without credentials still gets the PBC join, now with "If <name> asks to connect, tap Connect there."
+3. Not a FlashDrop bottleneck with a fresh destination folder (Pixel → POCO 75 files/s; POCO → Pixel is limited by the POCO's ~3 MB/s upload). Receiving into a folder that already has the same names is slower because Android picks unique names one by one. No change.
+4. Every Direct Share target is now reported as used when published and when picked. The ranking itself depends on use over time and was not checked in the share sheet.
+5. Resume starts from the bytes already sent (620 MB of 2.0 GB, not 0 B); History shows "Done 620 MB" and the file at 30 %; the receiver's speed no longer spikes on resume; Receive and the QR code list only Wi-Fi/Ethernet addresses.
+6. Progress uses a new default-importance channel without sound ("Transfer status"), so it is listed with alerting notifications, not in Silent (checked on the Pixel). Incoming requests were already high importance.
+
+Testing aid: `adb shell setprop log.tag.FdForceWifiDirect DEBUG` makes a sender ignore the Wi-Fi shortcut, to test the Wi-Fi Direct join while both phones are on the same Wi-Fi.
+
+## Notes
+Phone models / Android versions: A Pixel 8a, Android 17 · B POCO F1, Android 13
+
+Leftover after the failed resume: `Download/FlashDrop/.pending-…-big2g.bin` (868 MB) on B.

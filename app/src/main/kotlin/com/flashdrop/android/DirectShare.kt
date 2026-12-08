@@ -62,6 +62,10 @@ class DirectShare @Inject constructor(
         }
         try {
             ShortcutManagerCompat.setDynamicShortcuts(context, shortcuts)
+            // The share sheet ranks direct-share targets by reported use, and a target that was
+            // never reported is pushed out by other apps' contacts. Report them oldest first so
+            // the device sent to most recently counts as the most recent use.
+            shortcuts.asReversed().forEach { ShortcutManagerCompat.reportShortcutUsed(context, it.id) }
         } catch (e: Exception) {
             // Rate limiting or a launcher without shortcut support: nothing to do.
             Log.w("DirectShare", "Could not publish share targets", e)

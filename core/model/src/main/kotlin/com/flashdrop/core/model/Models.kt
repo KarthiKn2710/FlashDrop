@@ -32,6 +32,12 @@ data class RemoteDevice(
     val pairingToken: String = "",
     /** Every address to try, in order; empty means [host] only. */
     val hosts: List<String> = emptyList(),
+    /**
+     * Wi-Fi Direct only: the receiver's group name and passphrase. With them the sender joins
+     * like any Wi-Fi network, and the receiving phone shows no system "connect" dialog.
+     */
+    val groupName: String = "",
+    val groupPassphrase: String = "",
 )
 
 /** One item picked for sending. [relativePath] includes the file name and uses '/' separators. */

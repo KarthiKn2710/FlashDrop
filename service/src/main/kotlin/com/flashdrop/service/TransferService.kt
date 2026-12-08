@@ -87,9 +87,18 @@ class TransferService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // Progress is shown at default importance but without sound or vibration: at low
+        // importance newer Android versions fold it into the collapsed "Silent" section, where a
+        // running transfer is easy to miss. A channel's importance cannot change once created,
+        // so the old low-importance channel is replaced.
+        notifications.deleteNotificationChannel(LEGACY_CHANNEL_STATUS)
         notifications.createNotificationChannels(
             listOf(
-                NotificationChannel(CHANNEL_STATUS, "Transfer status", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CHANNEL_STATUS, "Transfer status", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(false)
+                },
                 NotificationChannel(CHANNEL_REQUESTS, "Incoming requests", NotificationManager.IMPORTANCE_HIGH),
             ),
         )
@@ -172,6 +181,7 @@ class TransferService : Service() {
             .setContentIntent(openApp())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
 
         if (session == null || session.status.isTerminal) {
@@ -317,7 +327,8 @@ class TransferService : Service() {
 
     private companion object {
         const val TAG = "TransferService"
-        const val CHANNEL_STATUS = "transfer_status"
+        const val CHANNEL_STATUS = "transfer_progress"
+        const val LEGACY_CHANNEL_STATUS = "transfer_status"
         const val CHANNEL_REQUESTS = "transfer_requests"
         const val NOTIFICATION_STATUS = 1
         const val NOTIFICATION_ALERT = 2
