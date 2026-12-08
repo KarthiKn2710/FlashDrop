@@ -69,6 +69,7 @@ import com.flashdrop.core.designsystem.SecondaryButton
 import com.flashdrop.core.designsystem.SectionLabel
 import com.flashdrop.core.designsystem.TransferPermissionsEffect
 import com.flashdrop.core.designsystem.rememberHaptics
+import com.flashdrop.core.designsystem.RadarSound
 import com.flashdrop.core.designsystem.transportLabel
 import com.flashdrop.core.model.Formatters
 import com.flashdrop.core.model.RemoteDevice
@@ -185,6 +186,8 @@ fun DiscoveryScreen(
     }
 
     TransferPermissionsEffect(onResult = viewModel::refresh)
+    // A soft radar ping while nothing has been found yet.
+    RadarSound(active = state.devices.isEmpty() && state.networkAvailable)
     // A light tick whenever another device shows up.
     OnChange(state.devices.size) { count -> if (count > 0) haptics.perform(Haptic.Tick) }
 

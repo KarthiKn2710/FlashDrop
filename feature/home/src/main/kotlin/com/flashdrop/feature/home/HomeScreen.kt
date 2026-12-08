@@ -45,6 +45,8 @@ import com.flashdrop.core.designsystem.Haptic
 import com.flashdrop.core.designsystem.HapticOnChange
 import com.flashdrop.core.designsystem.OnChange
 import com.flashdrop.core.designsystem.rememberHaptics
+import com.flashdrop.core.designsystem.Sound
+import com.flashdrop.core.designsystem.rememberSounds
 import com.flashdrop.core.model.TransferStatus
 import com.flashdrop.core.designsystem.FdColors
 import com.flashdrop.core.designsystem.FdProgressBar
@@ -95,13 +97,20 @@ fun HomeScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val haptics = rememberHaptics()
+    val sounds = rememberSounds()
 
     // A nudge when this device becomes visible or a transfer finishes while Home is open.
     HapticOnChange(state.receiving.visible, Haptic.Tick) { it }
     OnChange(state.session?.status) { status ->
         when (status) {
-            TransferStatus.Completed -> haptics.perform(Haptic.Success)
-            TransferStatus.Failed -> haptics.perform(Haptic.Error)
+            TransferStatus.Completed -> {
+                haptics.perform(Haptic.Success)
+                sounds.play(Sound.Success)
+            }
+            TransferStatus.Failed -> {
+                haptics.perform(Haptic.Error)
+                sounds.play(Sound.Failure)
+            }
             else -> Unit
         }
     }

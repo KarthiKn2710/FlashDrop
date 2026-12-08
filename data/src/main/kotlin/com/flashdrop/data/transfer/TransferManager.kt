@@ -13,6 +13,7 @@ import com.flashdrop.core.database.TrustedDeviceEntity
 import com.flashdrop.core.datastore.SettingsStore
 import com.flashdrop.core.model.Invite
 import com.flashdrop.core.model.AppSettings
+import com.flashdrop.core.model.ConnectionMode
 import com.flashdrop.core.model.FileStatus
 import com.flashdrop.core.model.IncomingRequest
 import com.flashdrop.core.model.PairingPrompt
@@ -449,7 +450,12 @@ class TransferManager @Inject constructor(
      * on Wi-Fi. Any problem falls back to Wi-Fi. Returns null when not used.
      */
     private suspend fun directLink(s: ActiveSession, device: RemoteDevice): FdtpLink? {
-        if (device.transport != TransportType.LAN || s.totalBytes < DIRECT_PREFERRED_BYTES) return null
+        val threshold = when (settings.current().connectionMode) {
+            ConnectionMode.Automatic -> DIRECT_PREFERRED_BYTES
+            ConnectionMode.WifiDirect -> 0L
+            ConnectionMode.Wifi -> return null
+        }
+        if (device.transport != TransportType.LAN || s.totalBytes < threshold) return null
         if (s.expectedFingerprint != null || device.id.startsWith("manual-")) return null
         val direct = transports.firstOrNull { it.type == TransportType.WIFI_DIRECT && it.isAvailable() } ?: return null
         setStatus(s, TransferStatus.Connecting, "Setting up a direct Wi-Fi link…")

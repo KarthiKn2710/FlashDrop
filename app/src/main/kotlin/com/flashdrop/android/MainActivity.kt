@@ -43,6 +43,7 @@ import com.flashdrop.core.designsystem.FdColors
 import com.flashdrop.core.designsystem.FdMotion
 import com.flashdrop.core.designsystem.FlashDropTheme
 import com.flashdrop.core.designsystem.LocalHapticsEnabled
+import com.flashdrop.core.designsystem.LocalSoundsEnabled
 import com.flashdrop.domain.repository.SelectionRepository
 import com.flashdrop.domain.repository.SettingsRepository
 import com.flashdrop.domain.repository.TransferController
@@ -138,6 +139,8 @@ class AppViewModel @Inject constructor(controller: TransferController, settings:
     val session = controller.session
     val hapticsEnabled = settings.settings.map { it.hapticsEnabled }
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val soundsEnabled = settings.settings.map { it.soundsEnabled }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val themeMode = settings.settings.map { it.themeMode }
         .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.System)
 }
@@ -159,6 +162,7 @@ fun FlashDropNavHost(shareRequest: Int = 0, shareTarget: String? = null, appView
     val nav = rememberNavController()
     val session by appViewModel.session.collectAsStateWithLifecycle()
     val hapticsEnabled by appViewModel.hapticsEnabled.collectAsStateWithLifecycle()
+    val soundsEnabled by appViewModel.soundsEnabled.collectAsStateWithLifecycle()
 
     // Files shared from another app: show them on the selection screen, on top of Home. Shared
     // to a device from the share sheet: go straight to finding that device.
@@ -177,7 +181,7 @@ fun FlashDropNavHost(shareRequest: Int = 0, shareTarget: String? = null, appView
 
     // Forward: the new screen slides in a little from the right while fading in; back: reversed.
     // Short distances and durations keep it calm rather than showy.
-    CompositionLocalProvider(LocalHapticsEnabled provides hapticsEnabled) {
+    CompositionLocalProvider(LocalHapticsEnabled provides hapticsEnabled, LocalSoundsEnabled provides soundsEnabled) {
     NavHost(
         navController = nav,
         startDestination = Routes.HOME,

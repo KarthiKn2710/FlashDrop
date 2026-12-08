@@ -163,11 +163,23 @@ data class AppSettings(
     val notificationsEnabled: Boolean = true,
     val autoAcceptTrusted: Boolean = false,
     val hapticsEnabled: Boolean = true,
+    val soundsEnabled: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.System,
+    val connectionMode: ConnectionMode = ConnectionMode.Automatic,
 ) {
     companion object {
         const val DEFAULT_SAVE_LABEL = "Download/FlashDrop"
     }
+}
+
+/**
+ * How a send reaches a receiver that is on the same Wi-Fi. A receiver that is only reachable
+ * over Wi-Fi Direct (no shared network) always uses Wi-Fi Direct.
+ */
+enum class ConnectionMode(val label: String, val description: String) {
+    Automatic("Automatic", "Wi-Fi Direct for 100 MB or more, Wi-Fi for smaller sends"),
+    WifiDirect("Wi-Fi Direct", "Always connect phone to phone. Fastest, takes a few seconds to set up"),
+    Wifi("Wi-Fi", "Always go through your router when both phones are on it"),
 }
 
 /** Light or dark colours; [System] follows the phone's dark theme setting. */

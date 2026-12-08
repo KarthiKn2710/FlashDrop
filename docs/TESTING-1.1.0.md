@@ -85,6 +85,11 @@ driven over USB with adb. Results are recorded on each line below; the bugs foun
 - 618 photos, 1.9 GB, Pixel → POCO on 1.1.1: over Wi-Fi 2m 36s at 12.3 MB/s; forced over Wi-Fi Direct 42 s at 45.7 MB/s. All files verified both times.
 - 1.1.2 sends of 100 MB or more to a receiver on the same Wi-Fi switch to Wi-Fi Direct when the receiver advertises its group (it falls back to Wi-Fi otherwise). Checked: 500 MB listed as "Wi-Fi", link set up in ~10 s, sent over Wi-Fi Direct in 8 s at 60.7 MB/s; a 100 KB file stayed on Wi-Fi. Not checked on phones: the fallback when the Wi-Fi Direct join fails.
 
+## 1.2.0: connection setting, sounds, haptics (8 Dec 2026)
+- Settings › Sending › Connection: Automatic (default: Wi-Fi Direct for 100 MB or more, Wi-Fi below), Wi-Fi Direct (always), Wi-Fi (never Wi-Fi Direct when both phones share a network). Checked: with "Wi-Fi" on the POCO, a 200 MB send to the Pixel stayed on "Encrypted · Wi-Fi" with no direct-link setup (2.4 MB/s, the POCO's upload limit noted above).
+- Sounds toggle (Settings, next to Haptic feedback). Original sounds made by `tools/make_sounds.py`, no third-party audio: a soft radar ping while looking for devices (at most 12 pings), a rising chime on success, two falling notes on failure or decline. They use the system/notification volume, at half level, and are silent when the phone is on vibrate or silent. Checked: the radar plays on the POCO; the success sound plays on the Pixel.
+- Haptics rebuilt on the vibrator's tuned primitives where the phone has them (Pixel 8a: all), with a light tick on press, a double tap on confirm, a rising roll and pop on success, two soft thuds on failure, and a tick at each quarter of progress. Phones without primitives (POCO F1) use the platform's haptic constants. Respects the phone's own touch-feedback switch. Checked on the Pixel: CLICK/TICK primitives with touch usage.
+
 Testing aid: `adb shell setprop log.tag.FdForceWifiDirect DEBUG` makes a sender ignore the Wi-Fi shortcut, to test the Wi-Fi Direct join while both phones are on the same Wi-Fi.
 
 ## Notes

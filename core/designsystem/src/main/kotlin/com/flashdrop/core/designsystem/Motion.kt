@@ -59,6 +59,9 @@ object FdMotion {
 /** Shrinks an element slightly while it is pressed, so touches feel physical. */
 fun Modifier.pressScale(interaction: InteractionSource, pressedScale: Float = 0.97f): Modifier = composed {
     val pressed by interaction.collectIsPressedAsState()
+    // The soft half of a press: felt as the finger lands, before the click on release.
+    val haptics = rememberHaptics()
+    LaunchedEffect(pressed) { if (pressed) haptics.perform(Haptic.Press) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),

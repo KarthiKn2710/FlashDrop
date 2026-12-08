@@ -82,6 +82,8 @@ import com.flashdrop.core.designsystem.HapticOnChange
 import com.flashdrop.core.designsystem.OnChange
 import com.flashdrop.core.designsystem.ResultMark
 import com.flashdrop.core.designsystem.rememberHaptics
+import com.flashdrop.core.designsystem.Sound
+import com.flashdrop.core.designsystem.rememberSounds
 import com.flashdrop.core.designsystem.FdColors
 import com.flashdrop.core.designsystem.FdProgressBar
 import com.flashdrop.core.designsystem.FdScaffold
@@ -166,13 +168,24 @@ fun TransferScreen(onBack: () -> Unit, onDone: () -> Unit, viewModel: TransferVi
         else -> Phase.Active
     }
     val haptics = rememberHaptics()
+    val sounds = rememberSounds()
     // Something needs the user's decision: a nudge, even if they were looking elsewhere.
     HapticOnChange(phase, Haptic.Tick) { it == Phase.Pairing || it == Phase.Incoming }
+    // A light tick at each quarter, so progress can be felt as well as seen.
+    OnChange((s.progress * 4).toInt()) { quarter ->
+        if (s.status == TransferStatus.Transferring && quarter in 1..3) haptics.perform(Haptic.Progress)
+    }
     OnChange(s.status) { status ->
         when {
-            status == TransferStatus.Completed && s.failedFiles == 0 -> haptics.perform(Haptic.Success)
+            status == TransferStatus.Completed && s.failedFiles == 0 -> {
+                haptics.perform(Haptic.Success)
+                sounds.play(Sound.Success)
+            }
             status == TransferStatus.Completed || status == TransferStatus.Failed ||
-                status == TransferStatus.Rejected -> haptics.perform(Haptic.Error)
+                status == TransferStatus.Rejected -> {
+                haptics.perform(Haptic.Error)
+                sounds.play(Sound.Failure)
+            }
             status == TransferStatus.Interrupted -> haptics.perform(Haptic.Tick)
             status == TransferStatus.Paused && !s.pausedLocally -> haptics.perform(Haptic.Tick)
             else -> Unit

@@ -86,6 +86,8 @@ interface SettingsRepository {
     suspend fun setNotificationsEnabled(value: Boolean)
     suspend fun setAutoAcceptTrusted(value: Boolean)
     suspend fun setHapticsEnabled(value: Boolean)
+    suspend fun setSoundsEnabled(value: Boolean)
+    suspend fun setConnectionMode(value: com.flashdrop.core.model.ConnectionMode)
     suspend fun setThemeMode(value: com.flashdrop.core.model.ThemeMode)
 
     /** [treeUri] null restores the default Download/FlashDrop destination. */

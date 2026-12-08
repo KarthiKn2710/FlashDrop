@@ -231,6 +231,14 @@ class SettingsRepositoryImpl @Inject constructor(
         store.setHaptics(value)
     }
 
+    override suspend fun setSoundsEnabled(value: Boolean) {
+        store.setSounds(value)
+    }
+
+    override suspend fun setConnectionMode(value: com.flashdrop.core.model.ConnectionMode) {
+        store.setConnectionMode(value)
+    }
+
     override suspend fun setThemeMode(value: com.flashdrop.core.model.ThemeMode) {
         store.setTheme(value)
     }

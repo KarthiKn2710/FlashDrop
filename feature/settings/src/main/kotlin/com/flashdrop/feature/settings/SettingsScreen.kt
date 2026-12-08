@@ -48,6 +48,7 @@ import com.flashdrop.core.designsystem.FdColors
 import com.flashdrop.core.designsystem.FdScaffold
 import com.flashdrop.core.designsystem.SectionLabel
 import com.flashdrop.core.model.AppSettings
+import com.flashdrop.core.model.ConnectionMode
 import com.flashdrop.core.model.ThemeMode
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.RadioButton
@@ -92,6 +93,8 @@ class SettingsViewModel @Inject constructor(
     fun setNotifications(value: Boolean) = update { repository.setNotificationsEnabled(value) }
     fun setAutoAccept(value: Boolean) = update { repository.setAutoAcceptTrusted(value) }
     fun setHaptics(value: Boolean) = update { repository.setHapticsEnabled(value) }
+    fun setSounds(value: Boolean) = update { repository.setSoundsEnabled(value) }
+    fun setConnectionMode(value: ConnectionMode) = update { repository.setConnectionMode(value) }
     fun setTheme(value: ThemeMode) = update { repository.setThemeMode(value) }
     fun setSaveLocation(treeUri: String?) = update { repository.setSaveLocation(treeUri) }
     fun removeTrusted(deviceId: String) = update { trustedDevices.remove(deviceId) }
@@ -113,6 +116,7 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
     val settings = state.settings
     var editingName by rememberSaveable { mutableStateOf(false) }
     var choosingTheme by rememberSaveable { mutableStateOf(false) }
+    var choosingConnection by rememberSaveable { mutableStateOf(false) }
     val haptics = rememberHaptics()
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) viewModel.setSaveLocation(uri.toString())
@@ -137,12 +141,27 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
                     Divider()
                     SwitchRow(
                         "Haptic feedback",
-                        "Light vibrations when you tap and when a transfer finishes. Follows your phone's touch feedback setting.",
+                        "Vibrations when you tap, when a device is found and when a transfer finishes. Follows your phone's touch feedback setting.",
                         settings.hapticsEnabled,
                         viewModel::setHaptics,
                     )
                     Divider()
+                    SwitchRow(
+                        "Sounds",
+                        "A soft radar while looking for devices, and a chime when a transfer finishes or fails. Silent when your phone is on vibrate or silent.",
+                        settings.soundsEnabled,
+                        viewModel::setSounds,
+                    )
+                    Divider()
                     ValueRow("Appearance", settings.themeMode.label, null) { choosingTheme = true }
+                }
+            }
+            item {
+                SectionLabel("Sending", Modifier.padding(top = 20.dp, bottom = 8.dp))
+                FdCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+                    ValueRow("Connection", settings.connectionMode.label, settings.connectionMode.description) {
+                        choosingConnection = true
+                    }
                 }
             }
             item {
@@ -244,6 +263,42 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
                 }
             },
             confirmButton = { TextButton(onClick = { choosingTheme = false }) { Text("Close") } },
+        )
+    }
+    if (choosingConnection) {
+        AlertDialog(
+            onDismissRequest = { choosingConnection = false },
+            title = { Text("Connection") },
+            text = {
+                Column {
+                    Text(
+                        "When both phones are on the same Wi-Fi. A phone that is not on your Wi-Fi is always reached over Wi-Fi Direct.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FdColors.TextSecondary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    for (mode in ConnectionMode.entries) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .selectable(selected = settings.connectionMode == mode, role = Role.RadioButton) {
+                                    haptics.perform(Haptic.Toggle)
+                                    viewModel.setConnectionMode(mode)
+                                    choosingConnection = false
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = settings.connectionMode == mode, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(mode.label, style = MaterialTheme.typography.bodyLarge)
+                                Text(mode.description, style = MaterialTheme.typography.bodySmall, color = FdColors.TextSecondary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosingConnection = false }) { Text("Close") } },
         )
     }
     if (editingName) {
