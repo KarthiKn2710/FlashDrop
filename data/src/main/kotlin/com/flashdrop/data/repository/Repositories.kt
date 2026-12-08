@@ -1,6 +1,7 @@
 package com.flashdrop.data.repository
 
 import android.net.Uri
+import android.util.Log
 import com.flashdrop.connectivity.api.TransferTransport
 import com.flashdrop.core.database.TransferDao
 import com.flashdrop.core.database.TransferFileEntity
@@ -57,7 +58,7 @@ class DiscoveryRepositoryImpl @Inject constructor(
 ) : DiscoveryRepository {
 
     override fun devices(): Flow<List<RemoteDevice>> {
-        val available = transports.filter { it.isAvailable() }.sortedBy { it.capabilities().priority }
+        val available = transports.filter { it.isAvailable() && !hiddenForTesting(it.type) }.sortedBy { it.capabilities().priority }
         if (available.isEmpty()) return flowOf(emptyList())
         val (network, direct) = available.partition { it.capabilities().needsSharedNetwork }
         if (network.isEmpty() || direct.isEmpty()) return merged(available)
@@ -90,10 +91,31 @@ class DiscoveryRepositoryImpl @Inject constructor(
     private fun mergeSamePeer(devices: List<RemoteDevice>): List<RemoteDevice> =
         devices.groupBy { it.id }.values.map { same ->
             val first = same.first()
-            if (first.canJoinDirectly) return@map first
-            val direct = same.firstOrNull { it.canJoinDirectly } ?: return@map first
-            first.copy(groupName = direct.groupName, groupPassphrase = direct.groupPassphrase, directHost = direct.directHost)
+            val direct = same.firstOrNull { it.canJoinDirectly }
+            val merged = if (first.canJoinDirectly || direct == null) first else {
+                first.copy(groupName = direct.groupName, groupPassphrase = direct.groupPassphrase, directHost = direct.directHost)
+            }
+            // The other ways to reach it, as fallbacks. A Wi-Fi Direct join without credentials
+            // would make the receiver's system ask first, so it is never tried silently.
+            val others = same.drop(1)
+                .filter { it.transport != first.transport && (it.transport != TransportType.WIFI_DIRECT || it.canJoinDirectly) }
+                .distinctBy { it.transport }
+                .map { it.copy(alternatives = emptyList()) }
+            merged.copy(alternatives = others)
         }
+
+    /**
+     * Testing aid for phones on the same Wi-Fi, where Wi-Fi always wins: "adb shell setprop
+     * log.tag.FdOnlyNearby DEBUG" (or FdOnlyAware) makes this phone search with that one only.
+     */
+    private fun hiddenForTesting(type: TransportType): Boolean {
+        val only = when {
+            Log.isLoggable("FdOnlyNearby", Log.DEBUG) -> TransportType.NEARBY
+            Log.isLoggable("FdOnlyAware", Log.DEBUG) -> TransportType.WIFI_AWARE
+            else -> return false
+        }
+        return type != only
+    }
 
     override fun manualDevice(host: String, port: Int): RemoteDevice =
         RemoteDevice("manual-$host-$port", host, TransportType.LAN, host, port)

@@ -40,6 +40,11 @@ data class RemoteDevice(
     val groupPassphrase: String = "",
     /** Wi-Fi Direct device address of the receiver, also on entries reached over Wi-Fi. */
     val directHost: String = "",
+    /**
+     * The same receiver as found by other transports, in order of preference: tried when this
+     * one cannot connect (for example Nearby when Wi-Fi Direct fails).
+     */
+    val alternatives: List<RemoteDevice> = emptyList(),
 ) {
     /** The receiver can be joined over Wi-Fi Direct without a prompt on its side. */
     val canJoinDirectly: Boolean get() = groupName.isNotEmpty() && groupPassphrase.isNotEmpty() && directHost.isNotEmpty()

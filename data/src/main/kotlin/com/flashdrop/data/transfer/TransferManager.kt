@@ -392,7 +392,11 @@ class TransferManager @Inject constructor(
             directLink(s, device)?.let { return it }
             val transport = transports.firstOrNull { it.type == device.transport }
                 ?: throw ProtocolException(ErrorCode.INTERNAL, "This connection type is not available")
-            val link = connectAny(transport, s, device)
+            val link = try {
+                connectAny(transport, s, device)
+            } catch (e: IOException) {
+                fallbackLink(s, device) ?: throw e
+            }
             val expected = s.expectedFingerprint
             if (expected != null && !expected.contentEquals(link.peerFingerprint)) {
                 link.close()
@@ -476,15 +480,41 @@ class TransferManager @Inject constructor(
             setStatus(s, TransferStatus.Connecting, null)
             return null
         }
-        s.transport = TransportType.WIFI_DIRECT
+        useTransport(s, TransportType.WIFI_DIRECT)
+        return link
+    }
+
+    /**
+     * The device the user picked could not be reached the way it was found: try the other
+     * transports that found the same receiver (pairing still checks who answers).
+     */
+    private suspend fun fallbackLink(s: ActiveSession, device: RemoteDevice): FdtpLink? {
+        if (s.expectedFingerprint != null) return null
+        for (alternative in device.alternatives) {
+            val transport = transports.firstOrNull { it.type == alternative.transport && it.isAvailable() } ?: continue
+            setStatus(s, TransferStatus.Connecting, "Trying another connection…")
+            try {
+                val link = transport.connect(alternative)
+                s.device = alternative
+                useTransport(s, alternative.transport)
+                return link
+            } catch (e: IOException) {
+                Log.i(TAG, "${alternative.transport} fallback failed: ${e.message}")
+            }
+        }
+        return null
+    }
+
+    private suspend fun useTransport(s: ActiveSession, type: TransportType) {
+        if (s.transport == type) return
+        s.transport = type
         if (s.persisted) {
             try {
-                dao.updateTransport(s.sessionId, TransportType.WIFI_DIRECT.name)
+                dao.updateTransport(s.sessionId, type.name)
             } catch (e: Exception) {
                 Log.w(TAG, "Could not persist transport", e)
             }
         }
-        return link
     }
 
     /** A QR code lists every address of the receiver; the first one that answers is used. */

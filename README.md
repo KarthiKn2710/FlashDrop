@@ -6,7 +6,7 @@ Fast, private file transfer between Android phones. FlashDrop sends files direct
 
 ## Features
 
-- **Direct and fast.** Phones on the same Wi-Fi find each other automatically. Without a shared network, FlashDrop sets up a Wi-Fi Direct link between them.
+- **Direct and fast.** Phones on the same Wi-Fi find each other automatically. Without a shared network, FlashDrop sets up a Wi-Fi Direct link between them, or uses Wi-Fi Aware or Nearby Connections (Bluetooth, then Wi-Fi) when that is what both phones can do.
 - **Any file, any size.** Photos, videos, documents, APKs and whole folders. Multi-gigabyte files are streamed and never held in memory.
 - **Thousands of small files.** Small files are read ahead on the sending phone and saved in parallel on the receiving phone, so photo albums don't crawl.
 - **Verified.** Every file is checked with SHA-256 before it appears on the receiving phone. A corrupted file is never saved.
@@ -43,7 +43,7 @@ To test with a single device, install the `peer` build type next to the debug bu
 | Module | Role |
 | --- | --- |
 | `protocol` | FDTP, the transfer protocol: handshake, pairing, manifest, chunked data with flow control, resume, verification. Pure Kotlin, unit-tested over real sockets. |
-| `connectivity:*` | Transports (LAN with mDNS discovery, Wi-Fi Direct) and the TLS layer. |
+| `connectivity:*` | Transports (LAN with mDNS discovery, Wi-Fi Direct, Wi-Fi Aware, Nearby Connections) and the TLS layer. |
 | `storage` | Reads sources through the Storage Access Framework, and writes to MediaStore or a chosen folder through temporary files. |
 | `data` | The transfer manager (sessions, reconnects, persistence) and repositories. |
 | `core:*` | Models, Room database, DataStore settings, device identity and design system. |

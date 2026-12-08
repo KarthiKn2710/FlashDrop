@@ -16,8 +16,8 @@ android {
         applicationId = "com.flashdrop.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.2.0"
+        versionCode = 9
+        versionName = "1.3.0"
     }
 
     // Release signing reads keystore.properties (git-ignored). Without it the release build is
@@ -74,6 +74,8 @@ dependencies {
     implementation(project(":connectivity:lan"))
     implementation(project(":connectivity:tls"))
     implementation(project(":connectivity:wifip2p"))
+    implementation(project(":connectivity:aware"))
+    implementation(project(":connectivity:nearby"))
     implementation(project(":storage"))
     implementation(project(":service"))
     implementation(project(":feature:home"))

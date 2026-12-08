@@ -334,12 +334,17 @@ fun TransferPermissionsEffect(onResult: () -> Unit = {}) {
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { onResult() }
     LaunchedEffect(Unit) {
-        // Wi-Fi Direct (the no-router path) needs "nearby devices" on Android 13+, and location
-        // on Android 10-12 where the platform offers no narrower permission.
-        val wanted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            listOf(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        // Wi-Fi Direct, Wi-Fi Aware and Nearby (the no-router paths) need "nearby devices" on
+        // Android 12+ (one prompt covers Wi-Fi and Bluetooth), and location on Android 10-12
+        // where the platform offers no narrower permission.
+        val bluetooth = listOf(
+            Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT,
+        )
+        val wanted = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                listOf(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS) + bluetooth
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> listOf(Manifest.permission.ACCESS_FINE_LOCATION) + bluetooth
+            else -> listOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
         val missing = wanted.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) launcher.launch(missing.toTypedArray())

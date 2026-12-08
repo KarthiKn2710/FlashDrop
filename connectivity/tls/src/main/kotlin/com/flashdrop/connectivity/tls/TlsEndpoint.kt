@@ -12,31 +12,57 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.SocketException
+import javax.net.SocketFactory
 import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 
 /**
- * Mutually authenticated TLS 1.3 over TCP, shared by every socket-based transport (LAN,
- * Wi-Fi Direct). Both ends present their Keystore identity; FDTP pairing authenticates the keys.
+ * Mutually authenticated TLS 1.3 over TCP, shared by every transport (LAN, Wi-Fi Direct, Wi-Fi
+ * Aware, and Nearby through a loopback bridge). Both ends present their Keystore identity; FDTP
+ * pairing authenticates the keys.
  */
 @Singleton
 class TlsEndpoint @Inject constructor(private val identity: DeviceIdentity) {
 
-    suspend fun connect(host: String, port: Int): FdtpLink = withContext(Dispatchers.IO) {
-        val socket = identity.sslContext().socketFactory.createSocket() as SSLSocket
+    suspend fun connect(host: String, port: Int): FdtpLink = connect(InetSocketAddress(host, port), null)
+
+    /**
+     * Connects to [address]. With [network] the TCP socket is opened through that network's
+     * socket factory (a Wi-Fi Aware data path is not the default route), then secured as usual.
+     */
+    suspend fun connect(address: InetSocketAddress, network: SocketFactory?): FdtpLink = withContext(Dispatchers.IO) {
+        val factory = identity.sslContext().socketFactory
+        var plain: Socket? = null
+        var socket: SSLSocket? = null
         try {
+            if (network == null) {
+                socket = (factory.createSocket() as SSLSocket).also {
+                    it.tcpNoDelay = true
+                    it.connect(address, CONNECT_TIMEOUT_MS)
+                }
+            } else {
+                plain = network.createSocket().also {
+                    it.tcpNoDelay = true
+                    it.connect(address, CONNECT_TIMEOUT_MS)
+                }
+                socket = factory.createSocket(plain, address.hostString, address.port, true) as SSLSocket
+            }
             socket.enabledProtocols = TLS_PROTOCOLS
-            socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+            socket.useClientMode = true
             socket.soTimeout = HANDSHAKE_TIMEOUT_MS
             socket.startHandshake()
             socket.soTimeout = READ_TIMEOUT_MS
             TlsLink(socket, identity.fingerprint)
         } catch (e: Exception) {
-            closeQuietly(socket)
+            socket?.let(::closeQuietly)
+            try {
+                plain?.close()
+            } catch (_: IOException) {
+            }
             throw if (e is IOException) e else IOException(e.message ?: "Connection failed", e)
         }
     }
