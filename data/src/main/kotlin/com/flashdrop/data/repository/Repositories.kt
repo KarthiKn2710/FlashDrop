@@ -76,14 +76,23 @@ class DiscoveryRepositoryImpl @Inject constructor(
                 if (foundOnNetwork) delay(DIRECT_LATE_START_MS)
                 merged(direct).collect { viaDirect.value = it }
             }
-            // When several transports reach the same peer, the preferred (first) one wins.
-            combine(onNetwork, viaDirect) { a, b -> (a + b).distinctBy { it.id } }.collect { send(it) }
+            // When several transports reach the same peer, the preferred (first) one wins, but it
+            // keeps the Wi-Fi Direct details so a large send can switch to the faster link.
+            combine(onNetwork, viaDirect) { a, b -> mergeSamePeer(a + b) }.collect { send(it) }
         }
     }
 
     private fun merged(list: List<TransferTransport>): Flow<List<RemoteDevice>> =
         combine(list.map { transport -> transport.discover().catch { emit(emptyList()) } }) { lists ->
-            lists.flatMap { it }.distinctBy { it.id }
+            mergeSamePeer(lists.flatMap { it })
+        }
+
+    private fun mergeSamePeer(devices: List<RemoteDevice>): List<RemoteDevice> =
+        devices.groupBy { it.id }.values.map { same ->
+            val first = same.first()
+            if (first.canJoinDirectly) return@map first
+            val direct = same.firstOrNull { it.canJoinDirectly } ?: return@map first
+            first.copy(groupName = direct.groupName, groupPassphrase = direct.groupPassphrase, directHost = direct.directHost)
         }
 
     override fun manualDevice(host: String, port: Int): RemoteDevice =

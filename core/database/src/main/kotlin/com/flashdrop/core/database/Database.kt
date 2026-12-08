@@ -34,6 +34,9 @@ interface TransferDao {
     )
     fun updateSession(sessionId: String, status: String, transferred: Long, message: String?, averageSpeed: Long, now: Long)
 
+    @Query("UPDATE transfer_sessions SET transport = :transport WHERE sessionId = :sessionId")
+    fun updateTransport(sessionId: String, transport: String)
+
     @Query("SELECT * FROM transfer_sessions WHERE sessionId = :sessionId")
     fun findSession(sessionId: String): TransferSessionEntity?
 

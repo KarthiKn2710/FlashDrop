@@ -38,7 +38,12 @@ data class RemoteDevice(
      */
     val groupName: String = "",
     val groupPassphrase: String = "",
-)
+    /** Wi-Fi Direct device address of the receiver, also on entries reached over Wi-Fi. */
+    val directHost: String = "",
+) {
+    /** The receiver can be joined over Wi-Fi Direct without a prompt on its side. */
+    val canJoinDirectly: Boolean get() = groupName.isNotEmpty() && groupPassphrase.isNotEmpty() && directHost.isNotEmpty()
+}
 
 /** One item picked for sending. [relativePath] includes the file name and uses '/' separators. */
 data class SelectedItem(

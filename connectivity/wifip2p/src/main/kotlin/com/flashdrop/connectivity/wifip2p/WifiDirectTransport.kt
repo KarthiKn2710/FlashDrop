@@ -34,6 +34,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.IntoSet
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -115,17 +116,19 @@ class WifiDirectTransport @Inject constructor(
                 val forceDirect = Log.isLoggable(FORCE_DIRECT_TAG, Log.DEBUG)
                 val lanHost = txt[TXT_ADDRESSES].orEmpty().split(',').map { it.trim() }.take(MAX_ADDRESSES)
                     .firstOrNull { !forceDirect && it.isNotEmpty() && LocalNetwork.isOnLocalSubnet(context, it) }
-                val device = if (lanHost != null) {
-                    RemoteDevice(id, name, TransportType.LAN, lanHost, port, major)
-                } else {
-                    val group = txt[TXT_GROUP]?.takeIf { it.startsWith("DIRECT-") && it.length <= 32 }.orEmpty()
-                    val key = txt[TXT_KEY]?.takeIf { it.length in 8..63 }.orEmpty()
-                    RemoteDevice(
-                        id, name, TransportType.WIFI_DIRECT, source.deviceAddress, port, major,
-                        groupName = if (key.isEmpty()) "" else group,
-                        groupPassphrase = if (group.isEmpty()) "" else key,
-                    )
-                }
+                val group = txt[TXT_GROUP]?.takeIf { it.startsWith("DIRECT-") && it.length <= 32 }.orEmpty()
+                val key = txt[TXT_KEY]?.takeIf { it.length in 8..63 }.orEmpty()
+                val credentials = group.isNotEmpty() && key.isNotEmpty()
+                // Either way the group details are kept, so a large send can still switch to
+                // Wi-Fi Direct, which is several times faster than going through the router.
+                val device = RemoteDevice(
+                    id, name,
+                    if (lanHost != null) TransportType.LAN else TransportType.WIFI_DIRECT,
+                    lanHost ?: source.deviceAddress, port, major,
+                    groupName = if (credentials) group else "",
+                    groupPassphrase = if (credentials) key else "",
+                    directHost = source.deviceAddress,
+                )
                 synchronized(found) {
                     found[source.deviceAddress] = device
                     trySend(found.values.toList())
@@ -170,11 +173,18 @@ class WifiDirectTransport @Inject constructor(
             wps.setup = WpsInfo.PBC
             groupOwnerIntent = 0 // the receiver owns the group, so its address is always known
         }
-        val info = withTimeoutOrNull(if (credentialed != null) CREDENTIAL_JOIN_TIMEOUT_MS else JOIN_TIMEOUT_MS) {
-            groupUpdates(manager, channel) {
-                val failure = await { manager.connect(channel, config, it) }
-                if (failure != null) throw IOException("Wi-Fi Direct connection failed (${reason(failure)})")
-            }.first { it.groupFormed }
+        val info = try {
+            withTimeoutOrNull(if (credentialed != null) CREDENTIAL_JOIN_TIMEOUT_MS else JOIN_TIMEOUT_MS) {
+                groupUpdates(manager, channel) {
+                    val failure = await { manager.connect(channel, config, it) }
+                    if (failure != null) throw IOException("Wi-Fi Direct connection failed (${reason(failure)})")
+                }.first { it.groupFormed }
+            }
+        } catch (e: CancellationException) {
+            // The caller gave up (e.g. to fall back to Wi-Fi): do not leave a join pending.
+            manager.cancelConnect(channel, null)
+            manager.removeGroup(channel, null)
+            throw e
         } ?: run {
             manager.cancelConnect(channel, null)
             throw IOException(

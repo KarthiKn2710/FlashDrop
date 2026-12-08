@@ -81,6 +81,10 @@ driven over USB with adb. Results are recorded on each line below; the bugs foun
 5. Resume starts from the bytes already sent (620 MB of 2.0 GB, not 0 B); History shows "Done 620 MB" and the file at 30 %; the receiver's speed no longer spikes on resume; Receive and the QR code list only Wi-Fi/Ethernet addresses.
 6. Progress uses a new default-importance channel without sound ("Transfer status"), so it is listed with alerting notifications, not in Silent (checked on the Pixel). Incoming requests were already high importance.
 
+## Real files and 1.1.2 (8 Dec 2026)
+- 618 photos, 1.9 GB, Pixel → POCO on 1.1.1: over Wi-Fi 2m 36s at 12.3 MB/s; forced over Wi-Fi Direct 42 s at 45.7 MB/s. All files verified both times.
+- 1.1.2 sends of 100 MB or more to a receiver on the same Wi-Fi switch to Wi-Fi Direct when the receiver advertises its group (it falls back to Wi-Fi otherwise). Checked: 500 MB listed as "Wi-Fi", link set up in ~10 s, sent over Wi-Fi Direct in 8 s at 60.7 MB/s; a 100 KB file stayed on Wi-Fi. Not checked on phones: the fallback when the Wi-Fi Direct join fails.
+
 Testing aid: `adb shell setprop log.tag.FdForceWifiDirect DEBUG` makes a sender ignore the Wi-Fi shortcut, to test the Wi-Fi Direct join while both phones are on the same Wi-Fi.
 
 ## Notes

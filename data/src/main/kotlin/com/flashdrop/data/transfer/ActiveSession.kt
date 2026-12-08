@@ -34,7 +34,7 @@ internal class PendingPairing(val prompt: PairingPrompt, val decision: Completab
  * Mutable, thread-safe state of the one live session. The engine updates counters from its I/O
  * threads; the UI only ever sees immutable [TransferSnapshot]s built from it a few times a second.
  */
-internal class ActiveSession(val direction: TransferDirection, @Volatile var sessionId: String, val transport: TransportType) {
+internal class ActiveSession(val direction: TransferDirection, @Volatile var sessionId: String, @Volatile var transport: TransportType) {
     val createdAt = System.currentTimeMillis()
     val control = SessionControl()
 
